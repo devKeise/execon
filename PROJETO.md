@@ -2,6 +2,28 @@
 
 ## Histórico de Versões
 
+### v0.6 — Extração via Scripts SQL *(planejada)*
+- Nova aba "Scripts" dentro de Extração para execução de queries complexas
+- Suporte a scripts SQL Server com CTEs, subqueries, múltiplos JOINs
+- Pasta de scripts configurável (gerenciada via aba Configurações — v0.5)
+- Nome da tabela destino derivado do nome do arquivo (ex: `tab_01_cargo_funcao.sql` → tabela `tab_01_cargo_funcao`)
+- `SET NOCOUNT ON` injetado automaticamente para evitar erros de múltiplos resultsets
+- Streaming via `cursor.fetchmany()` — sem carregar tudo na memória
+- Timeout configurável por execução (padrão: 300s, extensível via comentário `-- TIMEOUT: 600` no script)
+- Estado de progresso integrado ao sistema de retomada existente
+- **Opção A (implementada):** scripts estáticos — filtros editados diretamente no `.sql`
+- **Opção B (futura):** scripts parametrizados — app injeta valores configuráveis de forma segura via `cursor.execute(sql, params)`
+
+### v0.5 — Configurações no App + Segurança de Senhas *(planejada)*
+- Eliminação do arquivo `.env` manual — todas as configurações gerenciadas dentro do app
+- Nova aba **Configurações** com formulário para: pasta CSV, pasta scripts, pasta logs, dias de retenção, tamanho do lote
+- Configurações gerais salvas em `platformdirs` → `AppData\Local\ExeCon\ExeCon\config.json` (Windows)
+- Senhas dos perfis de banco migradas para o **Windows Credential Manager** via `keyring` — nunca mais em plaintext
+- Perfis de banco sem senhas em `profiles.json` (dados não sensíveis permanecem em JSON)
+- Fallback com `cryptography` caso `keyring` não funcione após empacotamento com PyInstaller
+- `build.bat` atualizado com `--hidden-import` necessários para `keyring` funcionar no `.exe`
+- Dependências adicionadas: `platformdirs`, `keyring`, `cryptography`
+
 ### v0.4 — Paginação + Retomada *(atual)*
 - Extração paginada em lotes configuráveis (padrão: 10.000 registros)
 - Keyset pagination (WHERE pk > ultimo_valor) para tabelas com chave primária — O(1), constante
@@ -326,6 +348,189 @@ _(todas respondidas — pronto para codificar)_
 
 ---
 
+## Design — Configurações no App + Segurança de Senhas (v0.5)
+
+### Problema
+Hoje o app depende de um arquivo `.env` manual ao lado do `.exe` para configurações, e senhas ficam em plaintext no `profiles.json`. O usuário precisa editar arquivos de texto para configurar o app.
+
+### Onde cada dado fica armazenado
+
+```
+C:\Users\usuario\AppData\Local\ExeCon\ExeCon\   ← via platformdirs
+  ├── config.json      ← configurações gerais (sem dados sensíveis)
+  └── profiles.json    ← perfis de banco (sem senhas)
+
+Windows Credential Manager                       ← via keyring
+  └── ExeCon / Homologação Empresa  ← senha do perfil
+  └── ExeCon / TJ Produção          ← senha do perfil
+```
+
+### config.json — estrutura
+```json
+{
+  "csv_folder": "csvs",
+  "scripts_folder": "scripts",
+  "log_folder": "logs",
+  "log_retention_days": 30,
+  "tamanho_lote": 10000
+}
+```
+
+### Nova aba Configurações
+```
+[ ▶ Carga ] [ ⬆ Extração ] [ ⬇ Importação ] [ ⚙ Configurações ]
+├─────────────────────────────────────────────────────┤
+│  ╔═ Pastas ═══════════════════════════════════════╗  │
+│  ║  Pasta CSV:     [ csvs/        ] [ ... ]       ║  │
+│  ║  Pasta Scripts: [ scripts/     ] [ ... ]       ║  │
+│  ║  Pasta Logs:    [ logs/        ] [ ... ]       ║  │
+│  ╚═══════════════════════════════════════════════╝  │
+│  ╔═ Processamento ════════════════════════════════╗  │
+│  ║  Tamanho do lote:      [ 10000 ]               ║  │
+│  ║  Retenção de logs:     [ 30    ] dias          ║  │
+│  ╚═══════════════════════════════════════════════╝  │
+│                    [ Salvar ]                        │
+│  ✔  Configurações salvas.                           │
+└─────────────────────────────────────────────────────┘
+```
+
+### Segurança das senhas
+- **Salvar perfil:** dados em `profiles.json` + senha no Windows Credential Manager
+- **Carregar perfil:** lê JSON + busca senha no Credential Manager
+- **Excluir perfil:** remove de ambos
+- **Fallback:** se `keyring` não disponível (ex: PyInstaller sem hidden-import correto), usa `cryptography` com chave derivada do nome da máquina — nunca plaintext
+
+### Novos arquivos em v0.5
+```
+src/
+├── settings.py      ← gerencia config.json via platformdirs
+├── credentials.py   ← gerencia senhas via keyring + fallback cryptography
+```
+
+### Impacto nas classes existentes
+- `profiles.py` — atualizado para usar `credentials.py` ao salvar/carregar senhas
+- `app.py` — nova aba Configurações + remoção da dependência do `.env` para settings
+- `config.py` — substituído por `settings.py`
+- `loader.py`, `extrator.py` — leem configurações via `settings.py` em vez de `os.getenv()`
+
+---
+
+## Design — Extração via Scripts SQL (v0.6)
+
+
+### Problema
+Scripts SQL do projeto possuem CTEs, subqueries correlacionadas, múltiplos JOINs e lógica complexa de negócio que não podem ser substituídos por um simples `SELECT * FROM tabela`. O extrator atual só suporta extração por tabela.
+
+### Estrutura de arquivos esperada
+
+```
+scripts/                              ← pasta configurável no .env (SCRIPTS_FOLDER)
+  tab_01_cargo_funcao.sql            ← nome = tabela destino no PostgreSQL
+  tab_03_quadro_vagas.sql
+  tab_10_agente_publico.sql
+  tab_14_dados_vinculo_ativo.sql
+  ...
+```
+
+### Convenção de nomenclatura dos scripts
+
+| Arquivo | Tabela destino gerada |
+|---|---|
+| `tab_01_cargo_funcao.sql` | `tab_01_cargo_funcao` |
+| `tab_10_agente_publico.sql` | `tab_10_agente_publico` |
+
+O nome da tabela é o nome do arquivo sem a extensão `.sql` — sem timestamp, sem sufixo de lote.
+
+### Comentários opcionais no script (metadados inline)
+
+```sql
+-- TIMEOUT: 600
+-- DESCRIPTION: Extrai cargos e funções públicas com histórico de atos
+
+WITH T_CARGOFUNCAO AS (
+  ...
+)
+SELECT ...
+```
+
+| Comentário | Efeito |
+|---|---|
+| `-- TIMEOUT: N` | Timeout da query em segundos (padrão: 300) |
+| `-- DESCRIPTION: texto` | Descrição exibida na interface |
+
+### Fluxo de execução
+
+```
+1. Lê .sql da pasta de scripts
+2. Injeta SET NOCOUNT ON no início (evita erro de múltiplos resultsets)
+3. Conecta no banco de origem (SQL Server ou PostgreSQL)
+4. Executa o script com timeout configurado
+5. Lê resultado em lotes via cursor.fetchmany(TAMANHO_LOTE)
+6. Cada lote gera um arquivo: tab_01_cargo_funcao_lote001_<timestamp>.csv
+7. Salva estado de retomada após cada lote
+8. Ao finalizar: todos os lotes disponíveis para a Aba Carga
+```
+
+### Diferença entre extração por tabela e por script
+
+| | Por tabela | Por script |
+|---|---|---|
+| Fonte | `SELECT * FROM schema.tabela` | Arquivo `.sql` customizado |
+| Paginação | Keyset (PK) ou OFFSET | `cursor.fetchmany()` |
+| Retomada | Por último ID ou offset | Por número de lote |
+| Parâmetros | N/A | Opção A: hardcoded no .sql / Opção B (futura): injetados pelo app |
+| Tabela destino | Nome da tabela selecionada | Nome do arquivo `.sql` |
+
+### Decisão de design: Opção A vs B
+
+**Opção A (implementada em v0.5):** filtros e parâmetros são editados diretamente no arquivo `.sql`. O app executa o script como está, sem modificação.
+
+**Opção B (futura):** o app detecta placeholders no script (ex: `{data_inicio}`, `{cd_empresa}`) e exibe campos na interface para o usuário preencher antes de executar. Os valores são injetados via `cursor.execute(sql, params)` — sem SQL injection.
+
+A arquitetura de v0.5 já prevê a Opção B: o módulo `script_runner.py` receberá um dicionário `params={}` que hoje é sempre vazio, mas poderá ser populado pela interface no futuro.
+
+### Novos arquivos em v0.5
+
+```
+src/
+├── script_runner.py     ← executa .sql e exporta resultado em lotes para CSV
+connectors/
+├── base.py              ← adiciona método executar_script()
+├── postgres.py          ← implementação para PostgreSQL
+├── sqlserver.py         ← implementação para SQL Server (SET NOCOUNT ON automático)
+```
+
+### Interface — nova sub-aba dentro de Extração
+
+```
+[ ▶ Carga ]  [ ⬆ Extração ]  [ ⬇ Importação ]
+                    |
+         [ Tabelas ]  [ Scripts ]
+```
+
+**Aba Scripts:**
+```
+┌─ Conexão de Origem ──────────────────────────────────┐
+│  Banco:  [ TJ Produção (SQL Server)  ▼ ]             │
+└──────────────────────────────────────────────────────┘
+
+┌─ Scripts disponíveis ────────────────────────────────┐
+│  Pasta: [ scripts/          ] [ ... ]                 │
+│  [ Carregar lista ]                                   │
+│                                                       │
+│  ☑  tab_01_cargo_funcao      (600s timeout)          │
+│  ☑  tab_10_agente_publico    (300s timeout)          │
+│  ☐  tab_03_quadro_vagas      (300s timeout)          │
+│                                                       │
+│  ☑ Selecionar todos                                   │
+└──────────────────────────────────────────────────────┘
+
+             [ ⬆ Executar Scripts ]
+  ⟳ tab_10_agente_publico — lote 12 (120.000 registros)
+```
+
+---
+
 ## Status das Fases
 
 | Fase | Descrição | Status |
@@ -334,6 +539,8 @@ _(todas respondidas — pronto para codificar)_
 | Fase 3 | Interface gráfica + geração do .exe | ✅ Concluída |
 | Fase 4 | Sistema de perfis de conexão | ✅ Concluída (v0.2) |
 | Fase 1 | Extração automática + visual reformulado | ✅ Concluída (v0.3) |
+| Fase 5 | Configurações no app + segurança de senhas | 📋 Planejada (v0.5) |
+| Fase 6 | Extração via scripts SQL complexos | 📋 Planejada (v0.6) |
 | Fase 1 | Exportação automática do banco de produção do TJ | ⏳ Fora do escopo por ora |
 
 ---

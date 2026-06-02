@@ -2,15 +2,16 @@ import csv
 import logging
 import os
 import re
+from contextlib import contextmanager
 
 import psycopg2
-from dotenv import load_dotenv
+from psycopg2 import sql
+from psycopg2.extras import execute_values
+import settings as _settings
 
 logger = logging.getLogger('execon')
 
-# Padrão de arquivo de lote: <tabela>_lote<NNN>_<timestamp>.csv
-_PADRAO_LOTE = re.compile(r'^(.+)_lote(\d+)_(\d{12})\.csv$')
-# Padrão de arquivo avulso: <tabela>_<timestamp>.csv
+_PADRAO_LOTE   = re.compile(r'^(.+)_lote(\d+)_(\d{12})\.csv$')
 _PADRAO_AVULSO = re.compile(r'^(.+)_(\d{12})\.csv$')
 
 
@@ -18,6 +19,30 @@ def _env_path():
     base = os.path.dirname(os.path.abspath(__file__))
     return os.path.join(base, '..', '.env')
 
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Contexto de conexão
+# ──────────────────────────────────────────────────────────────────────────────
+
+@contextmanager
+def _conexao(db_config):
+    conn = psycopg2.connect(
+        host=db_config['host'],
+        port=db_config['port'],
+        dbname=db_config['dbname'],
+        user=db_config['user'],
+        password=db_config['password'],
+        connect_timeout=10,
+    )
+    try:
+        yield conn
+    finally:
+        conn.close()
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Leitura de arquivos
+# ──────────────────────────────────────────────────────────────────────────────
 
 def listar_csvs(pasta):
     if not os.path.exists(pasta):
@@ -37,12 +62,6 @@ def derivar_nome_tabela(nome_arquivo):
 
 
 def _classificar_arquivos(arquivos):
-    """
-    Separa arquivos de lote dos avulsos.
-    Retorna:
-      grupos_lote: dict {tabela: [(num_lote, arquivo), ...]} ordenado por lote
-      avulsos:     list de nomes de arquivo sem número de lote
-    """
     grupos_lote = {}
     avulsos = []
     for arq in arquivos:
@@ -70,51 +89,81 @@ def _ler_csv(caminho):
     raise ValueError(f"Não foi possível ler o arquivo com UTF-8 ou Latin-1: {caminho}")
 
 
+# ──────────────────────────────────────────────────────────────────────────────
+# Operações no banco — identificadores escapados via psycopg2.sql
+# ──────────────────────────────────────────────────────────────────────────────
+
 def _garantir_schema(conn, schema):
     with conn.cursor() as cur:
-        cur.execute(f'CREATE SCHEMA IF NOT EXISTS {schema}')
+        cur.execute(
+            sql.SQL('CREATE SCHEMA IF NOT EXISTS {}').format(sql.Identifier(schema))
+        )
     conn.commit()
 
 
 def _garantir_tabela(conn, schema, tabela, colunas):
-    cols_def = ', '.join(f'"{col}" TEXT' for col in colunas)
+    cols_def = sql.SQL(', ').join(
+        sql.SQL('{} TEXT').format(sql.Identifier(col)) for col in colunas
+    )
     with conn.cursor() as cur:
-        cur.execute(f'CREATE TABLE IF NOT EXISTS {schema}."{tabela}" ({cols_def})')
-    conn.commit()
-
-
-def _inserir_registros(conn, schema, tabela, colunas, registros):
-    cols_quoted = ', '.join(f'"{col}"' for col in colunas)
-    placeholders = ', '.join(['%s'] * len(colunas))
-    with conn.cursor() as cur:
-        if registros:
-            valores = [tuple(r.get(col, '') for col in colunas) for r in registros]
-            cur.executemany(
-                f'INSERT INTO {schema}."{tabela}" ({cols_quoted}) VALUES ({placeholders})',
-                valores
+        cur.execute(
+            sql.SQL('CREATE TABLE IF NOT EXISTS {}.{} ({})').format(
+                sql.Identifier(schema), sql.Identifier(tabela), cols_def
             )
+        )
     conn.commit()
+
+
+def _truncar_tabela(conn, schema, tabela):
+    with conn.cursor() as cur:
+        cur.execute(
+            sql.SQL('TRUNCATE TABLE {}.{}').format(
+                sql.Identifier(schema), sql.Identifier(tabela)
+            )
+        )
 
 
 def _deletar_tabela(conn, schema, tabela):
+    """Fallback para DELETE caso TRUNCATE não seja permitido."""
     with conn.cursor() as cur:
-        cur.execute(f'DELETE FROM {schema}."{tabela}"')
-    conn.commit()
+        cur.execute(
+            sql.SQL('DELETE FROM {}.{}').format(
+                sql.Identifier(schema), sql.Identifier(tabela)
+            )
+        )
 
 
-def executar_carga(csv_folder=None, db_config=None):
-    load_dotenv(override=True)
-    _csv_folder = csv_folder or os.getenv('CSV_FOLDER', 'csvs')
+def _limpar_tabela(conn, schema, tabela):
+    """Tenta TRUNCATE; cai para DELETE se falhar."""
+    try:
+        _truncar_tabela(conn, schema, tabela)
+    except Exception:
+        conn.rollback()
+        _deletar_tabela(conn, schema, tabela)
+
+
+def _inserir_registros(conn, schema, tabela, colunas, registros):
+    if not registros:
+        return
+    query = sql.SQL('INSERT INTO {}.{} ({}) VALUES %s').format(
+        sql.Identifier(schema),
+        sql.Identifier(tabela),
+        sql.SQL(', ').join(sql.Identifier(col) for col in colunas),
+    ).as_string(conn)
+    valores = [tuple(r.get(col, '') for col in colunas) for r in registros]
+    with conn.cursor() as cur:
+        execute_values(cur, query, valores, page_size=1000)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# Carga principal
+# ──────────────────────────────────────────────────────────────────────────────
+
+def executar_carga(csv_folder=None, db_config=None, callback_progresso=None):
+    _csv_folder = csv_folder or _settings.get('csv_folder') or 'csvs'
 
     if db_config is None:
-        db_config = {
-            'host':     os.getenv('DB_HOST'),
-            'port':     int(os.getenv('DB_PORT', 5432)),
-            'dbname':   os.getenv('DB_NAME'),
-            'user':     os.getenv('DB_USER'),
-            'password': os.getenv('DB_PASSWORD'),
-            'schema':   os.getenv('DB_SCHEMA', 'dados'),
-        }
+        raise ValueError("db_config é obrigatório — selecione um perfil de destino.")
 
     schema = db_config.get('schema', 'dados')
 
@@ -130,78 +179,78 @@ def executar_carga(csv_folder=None, db_config=None):
     logger.info(f'Pasta lida: {_csv_folder} — {len(arquivos)} arquivo(s)')
 
     try:
-        conn = psycopg2.connect(
-            host=db_config['host'], port=db_config['port'],
-            dbname=db_config['dbname'], user=db_config['user'],
-            password=db_config['password'], connect_timeout=10,
-        )
+        with _conexao(db_config) as conn:
+            logger.info(f'Conectado em {db_config["host"]}/{db_config["dbname"]}')
+
+            _garantir_schema(conn, schema)
+            logger.info(f'Schema "{schema}" verificado/criado')
+
+            grupos_lote, avulsos = _classificar_arquivos(arquivos)
+            total_tabelas = len(grupos_lote) + len(avulsos)
+            concluidas = 0
+            erros = 0
+
+            # ── Arquivos de lote ──
+            for tabela, lotes in grupos_lote.items():
+                logger.info(f'Tabela {tabela}: {len(lotes)} lote(s)')
+                try:
+                    _, primeiro_arq = lotes[0]
+                    colunas, _ = _ler_csv(os.path.join(_csv_folder, primeiro_arq))
+                    _garantir_tabela(conn, schema, tabela, colunas)
+                    _limpar_tabela(conn, schema, tabela)
+                    logger.info(f'Dados anteriores removidos: {schema}.{tabela}')
+
+                    total_inserido = 0
+                    for num_lote, arq in lotes:
+                        colunas, registros = _ler_csv(os.path.join(_csv_folder, arq))
+                        _inserir_registros(conn, schema, tabela, colunas, registros)
+                        total_inserido += len(registros)
+                        logger.info(
+                            f'  lote {num_lote:03d}: {len(registros):,} registros '
+                            f'({total_inserido:,} acumulados)'
+                        )
+
+                    conn.commit()  # commit único por tabela
+                    concluidas += 1
+                    logger.info(f'Salvo: {schema}.{tabela} — {total_inserido:,} registro(s) total')
+                    if callback_progresso:
+                        callback_progresso(concluidas, total_tabelas)
+                except Exception as e:
+                    conn.rollback()
+                    logger.error(f'Erro ao carregar lotes de {tabela}: {e}')
+                    erros += 1
+
+            # ── Arquivos avulsos ──
+            for nome_arquivo in avulsos:
+                try:
+                    tabela = derivar_nome_tabela(nome_arquivo)
+                except ValueError as e:
+                    logger.error(str(e))
+                    erros += 1
+                    continue
+
+                caminho = os.path.join(_csv_folder, nome_arquivo)
+                logger.info(f'Lendo arquivo: {nome_arquivo}')
+                try:
+                    colunas, registros = _ler_csv(caminho)
+                    _garantir_tabela(conn, schema, tabela, colunas)
+                    _limpar_tabela(conn, schema, tabela)
+                    _inserir_registros(conn, schema, tabela, colunas, registros)
+                    conn.commit()  # commit único por tabela
+                    concluidas += 1
+                    logger.info(f'Salvo: {schema}.{tabela} — {len(registros):,} registro(s)')
+                    if callback_progresso:
+                        callback_progresso(concluidas, total_tabelas)
+                except Exception as e:
+                    conn.rollback()
+                    logger.error(f'Erro ao carregar {nome_arquivo}: {e}')
+                    erros += 1
+
     except Exception as e:
         logger.error(f'Falha de conexão com o banco: {e}')
         return
 
-    logger.info(f'Conectado em {db_config["host"]}/{db_config["dbname"]}')
-
-    erros = 0
-    try:
-        _garantir_schema(conn, schema)
-        logger.info(f'Schema "{schema}" verificado/criado')
-
-        grupos_lote, avulsos = _classificar_arquivos(arquivos)
-
-        # ── Arquivos de lote: DELETE uma vez por tabela, INSERT todos os lotes ──
-        for tabela, lotes in grupos_lote.items():
-            logger.info(f'Tabela {tabela}: {len(lotes)} lote(s) encontrado(s)')
-            try:
-                # Descobre colunas no primeiro lote
-                _, primeiro_arq = lotes[0]
-                colunas, _ = _ler_csv(os.path.join(_csv_folder, primeiro_arq))
-                _garantir_tabela(conn, schema, tabela, colunas)
-                _deletar_tabela(conn, schema, tabela)
-                logger.info(f'Dados anteriores removidos: {schema}.{tabela}')
-
-                total_inserido = 0
-                for num_lote, arq in lotes:
-                    colunas, registros = _ler_csv(os.path.join(_csv_folder, arq))
-                    _inserir_registros(conn, schema, tabela, colunas, registros)
-                    total_inserido += len(registros)
-                    logger.info(
-                        f'  lote {num_lote:03d}: {len(registros):,} registros '
-                        f'({total_inserido:,} acumulados)'
-                    )
-
-                logger.info(f'Salvo: {schema}.{tabela} — {total_inserido:,} registro(s) total')
-            except Exception as e:
-                logger.error(f'Erro ao carregar lotes de {tabela}: {e}')
-                conn.rollback()
-                erros += 1
-
-        # ── Arquivos avulsos: comportamento original ──
-        for nome_arquivo in avulsos:
-            try:
-                tabela = derivar_nome_tabela(nome_arquivo)
-            except ValueError as e:
-                logger.error(str(e))
-                erros += 1
-                continue
-
-            caminho = os.path.join(_csv_folder, nome_arquivo)
-            logger.info(f'Lendo arquivo: {nome_arquivo}')
-            try:
-                colunas, registros = _ler_csv(caminho)
-                logger.info(f'Verificando tabela no destino: {schema}.{tabela}')
-                _garantir_tabela(conn, schema, tabela, colunas)
-                _deletar_tabela(conn, schema, tabela)
-                _inserir_registros(conn, schema, tabela, colunas, registros)
-                logger.info(f'Salvo: {schema}.{tabela} — {len(registros):,} registro(s)')
-            except Exception as e:
-                logger.error(f'Erro ao carregar {nome_arquivo}: {e}')
-                conn.rollback()
-                erros += 1
-
-    finally:
-        conn.close()
-
-    total_tabelas = len(grupos_lote) + len(avulsos)
-    sucesso = total_tabelas - erros
     logger.info('=' * 60)
-    logger.info(f'Carga finalizada. {sucesso}/{total_tabelas} tabela(s) processada(s), {erros} erro(s).')
+    logger.info(
+        f'Carga finalizada. {concluidas}/{total_tabelas} tabela(s) processada(s), {erros} erro(s).'
+    )

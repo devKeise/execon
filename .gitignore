@@ -1,5 +1,6 @@
 # Credenciais — nunca versionar
 .env
+.env.test
 
 # Dados exportados — gerados localmente
 csvs/

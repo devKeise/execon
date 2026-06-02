@@ -1,9 +1,10 @@
-import os
-from dotenv import load_dotenv
+"""Shim de compatibilidade — lê configurações via settings.py."""
+import settings as _s
 
-load_dotenv(os.path.join(os.path.dirname(__file__), '..', '.env'))
+_cfg = _s.carregar()
 
-CSV_FOLDER         = os.getenv('CSV_FOLDER', 'csvs')
-LOG_FOLDER         = os.getenv('LOG_FOLDER', 'logs')
-LOG_RETENTION_DAYS = int(os.getenv('LOG_RETENTION_DAYS', 30))
-TAMANHO_LOTE       = int(os.getenv('TAMANHO_LOTE', 10000))
+CSV_FOLDER         = _cfg['csv_folder']
+SCRIPTS_FOLDER     = _cfg['scripts_folder']
+LOG_FOLDER         = _cfg['log_folder']
+LOG_RETENTION_DAYS = int(_cfg['log_retention_days'])
+TAMANHO_LOTE       = int(_cfg['tamanho_lote'])

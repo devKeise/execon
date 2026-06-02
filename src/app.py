@@ -7,9 +7,11 @@ from tkinter import filedialog
 import customtkinter as ctk
 
 import profiles
+import settings
+import credentials
 from connectors import obter_conector
 
-APP_VERSION = "v0.3"
+APP_VERSION = "v0.5"
 TIPOS_BANCO = ["postgresql", "sqlserver"]
 LABELS_TIPO = {"postgresql": "PostgreSQL", "sqlserver": "SQL Server"}
 
@@ -78,10 +80,12 @@ class ExeConApp(ctk.CTk):
         self.tabview.add("  ▶  Carga  ")
         self.tabview.add("  ⬆  Extração  ")
         self.tabview.add("  ⬇  Importação  ")
+        self.tabview.add("  ⚙  Configurações  ")
 
         self._build_aba_carga()
         self._build_aba_extracao()
         self._build_aba_importacao()
+        self._build_aba_configuracoes()
 
     def _build_header(self):
         header = ctk.CTkFrame(self, corner_radius=0, height=52,
@@ -107,56 +111,89 @@ class ExeConApp(ctk.CTk):
         tab.grid_columnconfigure(0, weight=1)
         tab.grid_rowconfigure(3, weight=1)
 
-        # Card Origem
-        card_orig = _card(tab)
-        card_orig.grid(row=0, column=0, sticky="ew", pady=(8, 6))
-        card_orig.grid_columnconfigure(1, weight=1)
+        # Card Pasta CSV
+        card_pasta = _card(tab)
+        card_pasta.grid(row=0, column=0, sticky="ew", pady=(8, 6))
+        card_pasta.grid_columnconfigure(1, weight=1)
 
-        _titulo(card_orig, "  Origem").grid(row=0, column=0, columnspan=3, sticky="w", padx=12, pady=(10, 4))
-
-        ctk.CTkLabel(card_orig, text="Banco:", anchor="e").grid(row=1, column=0, padx=(12, 8), pady=(0, 6), sticky="e")
-        self._opt_origem = ctk.CTkOptionMenu(card_orig, command=lambda v: setattr(self, '_origem_carga', v))
-        self._opt_origem.grid(row=1, column=1, sticky="w", pady=(0, 6))
-
-        ctk.CTkLabel(card_orig, text="Pasta CSV:", anchor="e").grid(row=2, column=0, padx=(12, 8), pady=(0, 10), sticky="e")
-        frame_pasta = ctk.CTkFrame(card_orig, fg_color="transparent")
-        frame_pasta.grid(row=2, column=1, columnspan=2, sticky="ew", pady=(0, 10), padx=(0, 12))
+        _titulo(card_pasta, "  Pasta CSV").grid(
+            row=0, column=0, columnspan=3, sticky="w", padx=12, pady=(10, 4))
+        ctk.CTkLabel(card_pasta, text="Pasta:", anchor="e").grid(
+            row=1, column=0, padx=(12, 8), pady=(0, 10), sticky="e")
+        frame_pasta = ctk.CTkFrame(card_pasta, fg_color="transparent")
+        frame_pasta.grid(row=1, column=1, columnspan=2, sticky="ew", pady=(0, 10), padx=(0, 12))
         frame_pasta.grid_columnconfigure(0, weight=1)
-        self.entry_pasta = ctk.CTkEntry(frame_pasta)
-        self.entry_pasta.insert(0, os.getenv('CSV_FOLDER', 'csvs'))
+        self.entry_pasta = ctk.CTkEntry(frame_pasta, placeholder_text="Selecione a pasta com os arquivos CSV...")
+        csv_salvo = settings.get('csv_folder') or ''
+        if csv_salvo:
+            self.entry_pasta.insert(0, csv_salvo)
         self.entry_pasta.grid(row=0, column=0, sticky="ew", padx=(0, 8))
-        ctk.CTkButton(frame_pasta, text="...", width=36, command=self._selecionar_pasta).grid(row=0, column=1)
+        ctk.CTkButton(
+            frame_pasta, text="...", width=36, command=self._selecionar_pasta
+        ).grid(row=0, column=1)
 
-        # Card Destino
+        # Card Banco Destino
         card_dest = _card(tab)
-        card_dest.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+        card_dest.grid(row=1, column=0, sticky="ew", pady=(0, 6))
         card_dest.grid_columnconfigure(1, weight=1)
 
-        _titulo(card_dest, "  Destino").grid(row=0, column=0, columnspan=2, sticky="w", padx=12, pady=(10, 4))
-        ctk.CTkLabel(card_dest, text="Banco:", anchor="e").grid(row=1, column=0, padx=(12, 8), pady=(0, 10), sticky="e")
-        self._opt_destino = ctk.CTkOptionMenu(card_dest, command=lambda v: setattr(self, '_destino_carga', v))
+        _titulo(card_dest, "  Banco Destino").grid(
+            row=0, column=0, columnspan=2, sticky="w", padx=12, pady=(10, 4))
+        ctk.CTkLabel(card_dest, text="Banco:", anchor="e").grid(
+            row=1, column=0, padx=(12, 8), pady=(0, 10), sticky="e")
+        self._opt_destino = ctk.CTkOptionMenu(
+            card_dest, command=self._ao_mudar_destino_carga)
         self._opt_destino.grid(row=1, column=1, sticky="w", pady=(0, 10))
 
-        # Aviso sem perfis
+        # Card Banco Origem (opcional)
+        card_orig = _card(tab)
+        card_orig.grid(row=2, column=0, sticky="ew", pady=(0, 6))
+        card_orig.grid_columnconfigure(1, weight=1)
+
+        _titulo(card_orig, "  Banco Origem (opcional)").grid(
+            row=0, column=0, columnspan=2, sticky="w", padx=12, pady=(10, 4))
+        ctk.CTkLabel(
+            card_orig,
+            text="Usado apenas para rastreabilidade — não é necessário para carregar CSVs.",
+            text_color="gray55", anchor="w", font=ctk.CTkFont(size=11)
+        ).grid(row=1, column=0, columnspan=2, sticky="w", padx=12, pady=(0, 4))
+        ctk.CTkLabel(card_orig, text="Banco:", anchor="e").grid(
+            row=2, column=0, padx=(12, 8), pady=(0, 10), sticky="e")
+        self._opt_origem = ctk.CTkOptionMenu(
+            card_orig, command=lambda v: setattr(self, '_origem_carga', v))
+        self._opt_origem.grid(row=2, column=1, sticky="w", pady=(0, 10))
+
+        # Aviso de configuração pendente
         self._lbl_sem_perfil_carga = ctk.CTkLabel(tab, text="", text_color="orange", anchor="w")
-        self._lbl_sem_perfil_carga.grid(row=2, column=0, sticky="w", padx=4)
+        self._lbl_sem_perfil_carga.grid(row=3, column=0, sticky="w", padx=4)
 
         # Botão principal
         self.btn_iniciar = ctk.CTkButton(
-            tab, text="▶  Iniciar Carga", height=42,
+            tab, text="▶  Iniciar Carga", height=42, width=220,
             font=ctk.CTkFont(size=14, weight="bold"),
             command=self._iniciar_carga
         )
-        self.btn_iniciar.grid(row=2, column=0, pady=6)
+        self.btn_iniciar.grid(row=3, column=0, pady=6)
+
+        # Barra de progresso
+        self.progressbar_carga = ctk.CTkProgressBar(tab)
+        self.progressbar_carga.set(0)
+        self.progressbar_carga.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(0, 4))
 
         # Log
-        self.log_box = ctk.CTkTextbox(tab, state="disabled", font=("Courier New", 11), wrap="none")
-        self.log_box.grid(row=3, column=0, sticky="nsew", pady=(4, 6))
+        tab.grid_rowconfigure(5, weight=1)
+        self.log_box = ctk.CTkTextbox(tab, font=("Courier New", 11), wrap="none")
+        self.log_box.grid(row=5, column=0, sticky="nsew", pady=(0, 6))
+        # Permite seleção e cópia (Ctrl+C, Ctrl+A) mas bloqueia digitação
+        self.log_box._textbox.bind(
+            "<Key>",
+            lambda e: "break" if not (e.state & 4) else None
+        )
 
         # Status
         self.lbl_status = ctk.CTkLabel(tab, text="Aguardando.", anchor="w",
                                        font=ctk.CTkFont(size=12))
-        self.lbl_status.grid(row=4, column=0, sticky="ew", pady=(0, 4))
+        self.lbl_status.grid(row=5, column=0, sticky="ew", pady=(0, 4))
 
     # ── Aba Extração ──────────────────────────────────────────────────────────
 
@@ -181,11 +218,10 @@ class ExeConApp(ctk.CTk):
         ctk.CTkButton(frame_esq, text="+ Nova Conexão", height=32,
                       command=self._novo_origem).grid(row=2, column=0, sticky="ew", padx=8, pady=8)
 
-        # Painel direito
-        frame_dir = ctk.CTkFrame(tab, fg_color="transparent")
+        # Painel direito — rolável para acomodar os dois cards
+        frame_dir = ctk.CTkScrollableFrame(tab, fg_color="transparent")
         frame_dir.grid(row=0, column=1, sticky="nsew", pady=4)
         frame_dir.grid_columnconfigure(0, weight=1)
-        frame_dir.grid_rowconfigure(1, weight=1)
 
         # Card configuração
         card_cfg = _card(frame_dir)
@@ -234,9 +270,8 @@ class ExeConApp(ctk.CTk):
 
         # Card exportação
         card_exp = _card(frame_dir)
-        card_exp.grid(row=1, column=0, sticky="nsew")
+        card_exp.grid(row=1, column=0, sticky="ew", pady=(0, 8))
         card_exp.grid_columnconfigure(1, weight=1)
-        card_exp.grid_rowconfigure(3, weight=1)
 
         _titulo(card_exp, "  Exportar para CSV").grid(
             row=0, column=0, columnspan=3, sticky="w", padx=12, pady=(10, 6))
@@ -250,20 +285,31 @@ class ExeConApp(ctk.CTk):
             command=self._carregar_tabelas)
         self.btn_carregar_tabelas.grid(row=1, column=2, padx=(8, 12), pady=(0, 8))
 
-        # Seleção de tabelas
-        frame_sel = ctk.CTkFrame(card_exp, fg_color="transparent")
-        frame_sel.grid(row=2, column=0, columnspan=3, sticky="ew", padx=12, pady=(0, 4))
+        # Seleção de tabelas — cabeçalho (oculto até carregar)
+        self._frame_sel_header = ctk.CTkFrame(card_exp, fg_color="transparent")
+        self._frame_sel_header.grid(row=2, column=0, columnspan=3, sticky="ew", padx=12, pady=(0, 4))
         self._var_todas = ctk.BooleanVar(value=False)
-        self._chk_todas = ctk.CTkCheckBox(frame_sel, text="Selecionar todas",
-                                          variable=self._var_todas,
-                                          command=self._ao_mudar_selecionar_todas)
+        self._chk_todas = ctk.CTkCheckBox(
+            self._frame_sel_header, text="Selecionar todas",
+            variable=self._var_todas, command=self._ao_mudar_selecionar_todas)
         self._chk_todas.pack(side="left")
-        self.lbl_qtd_tabelas = ctk.CTkLabel(frame_sel, text="", text_color="gray60")
+        self.lbl_qtd_tabelas = ctk.CTkLabel(
+            self._frame_sel_header, text="", text_color="gray60")
         self.lbl_qtd_tabelas.pack(side="right")
+        self._frame_sel_header.grid_remove()  # oculto até carregar
 
-        self._frame_tabelas = ctk.CTkScrollableFrame(card_exp, height=120)
-        self._frame_tabelas.grid(row=3, column=0, columnspan=3, sticky="nsew", padx=12, pady=(0, 8))
+        # Lista de tabelas com scroll
+        self._frame_tabelas = ctk.CTkScrollableFrame(card_exp, height=150)
+        self._frame_tabelas.grid(row=3, column=0, columnspan=3, sticky="ew", padx=12, pady=(0, 8))
         self._frame_tabelas.grid_columnconfigure(0, weight=1)
+
+        # Placeholder antes de carregar
+        self._lbl_placeholder_tabelas = ctk.CTkLabel(
+            self._frame_tabelas,
+            text="Informe o schema e clique em \"Carregar tabelas\" para listar as tabelas disponíveis.",
+            text_color="gray55", wraplength=400, justify="center"
+        )
+        self._lbl_placeholder_tabelas.grid(row=0, column=0, pady=20, padx=10)
 
         # Progresso e ações de exportação
         frame_btn_exp = ctk.CTkFrame(card_exp, fg_color="transparent")
@@ -364,12 +410,132 @@ class ExeConApp(ctk.CTk):
 
         self._sincronizar_destinos()
 
+    # ── Aba Configurações ─────────────────────────────────────────────────────
+
+    def _build_aba_configuracoes(self):
+        tab = self.tabview.tab("  ⚙  Configurações  ")
+        tab.grid_columnconfigure(0, weight=1)
+
+        cfg = settings.carregar()
+
+        # Card Pastas
+        card_pastas = _card(tab)
+        card_pastas.grid(row=0, column=0, sticky="ew", pady=(8, 6))
+        card_pastas.grid_columnconfigure(1, weight=1)
+
+        _titulo(card_pastas, "  Pastas").grid(
+            row=0, column=0, columnspan=3, sticky="w", padx=12, pady=(10, 6))
+
+        pastas = [
+            ("Pasta CSV:",     "csv_folder"),
+            ("Pasta Scripts:", "scripts_folder"),
+            ("Pasta Logs:",    "log_folder"),
+        ]
+        self._entries_cfg = {}
+        for i, (label, key) in enumerate(pastas):
+            ctk.CTkLabel(card_pastas, text=label, anchor="e").grid(
+                row=i + 1, column=0, padx=(12, 8), pady=6, sticky="e")
+            entry = ctk.CTkEntry(card_pastas)
+            entry.insert(0, cfg.get(key, ''))
+            entry.grid(row=i + 1, column=1, sticky="ew", pady=6)
+            ctk.CTkButton(
+                card_pastas, text="...", width=36,
+                command=lambda k=key: self._selecionar_pasta_cfg(k)
+            ).grid(row=i + 1, column=2, padx=(8, 12), pady=6)
+            self._entries_cfg[key] = entry
+
+        # Card Processamento
+        card_proc = _card(tab)
+        card_proc.grid(row=1, column=0, sticky="ew", pady=(0, 6))
+        card_proc.grid_columnconfigure(1, weight=1)
+
+        _titulo(card_proc, "  Processamento").grid(
+            row=0, column=0, columnspan=2, sticky="w", padx=12, pady=(10, 6))
+
+        numericos = [
+            ("Tamanho do lote:",      "tamanho_lote"),
+            ("Retenção de logs (dias):", "log_retention_days"),
+        ]
+        for i, (label, key) in enumerate(numericos):
+            ctk.CTkLabel(card_proc, text=label, anchor="e").grid(
+                row=i + 1, column=0, padx=(12, 8), pady=6, sticky="e")
+            entry = ctk.CTkEntry(card_proc, width=120)
+            entry.insert(0, str(cfg.get(key, '')))
+            entry.grid(row=i + 1, column=1, sticky="w", pady=6, padx=(0, 12))
+            self._entries_cfg[key] = entry
+
+        # Rodapé discreto de segurança
+        ctk.CTkLabel(
+            tab,
+            text=f"Senhas: {credentials.backend_ativo()}",
+            anchor="w", text_color="gray50",
+            font=ctk.CTkFont(size=11)
+        ).grid(row=2, column=0, sticky="w", padx=4, pady=(0, 4))
+
+        # Botão salvar
+        frame_btn = ctk.CTkFrame(tab, fg_color="transparent")
+        frame_btn.grid(row=3, column=0, pady=(0, 4))
+        ctk.CTkButton(
+            frame_btn, text="Salvar", width=130, height=36,
+            command=self._salvar_configuracoes
+        ).pack(side="left", padx=8)
+        self.lbl_cfg_status = ctk.CTkLabel(frame_btn, text="", width=250, anchor="w")
+        self.lbl_cfg_status.pack(side="left")
+
+    def _selecionar_pasta_cfg(self, chave: str):
+        pasta = filedialog.askdirectory()
+        if pasta:
+            self._entries_cfg[chave].delete(0, "end")
+            self._entries_cfg[chave].insert(0, pasta)
+
+    def _salvar_configuracoes(self):
+        for key in ('tamanho_lote', 'log_retention_days'):
+            val = self._entries_cfg[key].get().strip()
+            try:
+                int(val)
+            except ValueError:
+                self.lbl_cfg_status.configure(
+                    text=f"✘  '{key}' deve ser um número inteiro.", text_color="red")
+                return
+
+        nova_cfg = {k: e.get().strip() for k, e in self._entries_cfg.items()}
+        nova_cfg['tamanho_lote']      = int(nova_cfg['tamanho_lote'])
+        nova_cfg['log_retention_days'] = int(nova_cfg['log_retention_days'])
+
+        settings.salvar(nova_cfg)
+
+        # Atualiza pasta CSV na aba Carga se foi preenchida
+        if nova_cfg['csv_folder']:
+            self.entry_pasta.delete(0, "end")
+            self.entry_pasta.insert(0, nova_cfg['csv_folder'])
+        self._atualizar_botao_carga()
+
+        self.lbl_cfg_status.configure(
+            text="✔  Configurações salvas.", text_color="green")
+
     # ── Sincronização de estado ───────────────────────────────────────────────
+
+    def _ao_mudar_destino_carga(self, valor):
+        self._destino_carga = valor
+        self._atualizar_botao_carga()
+
+    def _atualizar_botao_carga(self):
+        tem_destino = bool(self._destinos) and bool(self._destino_carga)
+        tem_pasta   = bool(self.entry_pasta.get().strip()) if hasattr(self, 'entry_pasta') else False
+        tem_origem  = bool(self._origens)
+        pode_carregar = tem_destino and (tem_pasta or tem_origem)
+        self.btn_iniciar.configure(state="normal" if pode_carregar else "disabled")
+
+        avisos = []
+        if not tem_destino:
+            avisos.append("Configure um banco destino na aba Importação.")
+        elif not tem_pasta and not tem_origem:
+            avisos.append("Informe a pasta CSV ou configure um banco de origem na aba Extração.")
+        self._lbl_sem_perfil_carga.configure(text=" ".join(avisos))
 
     def _sincronizar_carga(self):
         nomes_orig = [p['nome'] for p in self._origens]
         nomes_dest = [p['nome'] for p in self._destinos]
-        tem = bool(nomes_orig) and bool(nomes_dest)
 
         if nomes_orig:
             self._opt_origem.configure(values=nomes_orig, state="normal")
@@ -389,15 +555,7 @@ class ExeConApp(ctk.CTk):
             self._opt_destino.configure(values=["Nenhum destino configurado"], state="disabled")
             self._opt_destino.set("Nenhum destino configurado")
 
-        self.btn_iniciar.configure(state="normal" if tem else "disabled")
-        aviso = []
-        if not nomes_orig:
-            aviso.append("origem")
-        if not nomes_dest:
-            aviso.append("destino")
-        self._lbl_sem_perfil_carga.configure(
-            text=f"Configure {' e '.join(aviso)} nas abas correspondentes." if aviso else ""
-        )
+        self._atualizar_botao_carga()
 
     def _sincronizar_origens(self):
         self._rebuild_lista(self._frame_lista_orig, self._origens,
@@ -570,18 +728,31 @@ class ExeConApp(ctk.CTk):
         for w in self._frame_tabelas.winfo_children():
             w.destroy()
         self._vars_tabelas = {}
-        for i, nome in enumerate(tabelas):
-            var = ctk.BooleanVar(value=True)
-            ctk.CTkCheckBox(self._frame_tabelas, text=nome, variable=var).grid(
-                row=i, column=0, sticky="w", padx=8, pady=2)
-            self._vars_tabelas[nome] = var
-        self._var_todas.set(True)
-        self.lbl_qtd_tabelas.configure(text=f"{len(tabelas)} tabela(s)")
-        self.btn_exportar.configure(state="normal" if tabelas else "disabled")
+
+        if not tabelas:
+            self._frame_sel_header.grid_remove()
+            ctk.CTkLabel(
+                self._frame_tabelas,
+                text="Nenhuma tabela encontrada neste schema.",
+                text_color="gray55"
+            ).grid(row=0, column=0, pady=20)
+            self.btn_exportar.configure(state="disabled")
+            self.lbl_exp_status.configure(text="Nenhuma tabela encontrada.", text_color="orange")
+        else:
+            self._frame_sel_header.grid()
+            for i, nome in enumerate(tabelas):
+                var = ctk.BooleanVar(value=True)
+                ctk.CTkCheckBox(
+                    self._frame_tabelas, text=nome, variable=var
+                ).grid(row=i, column=0, sticky="w", padx=8, pady=2)
+                self._vars_tabelas[nome] = var
+            self._var_todas.set(True)
+            self.lbl_qtd_tabelas.configure(text=f"{len(tabelas)} tabela(s)")
+            self.btn_exportar.configure(state="normal")
+            self.lbl_exp_status.configure(
+                text=f"✔  {len(tabelas)} tabela(s) encontrada(s).", text_color="green")
+
         self.btn_carregar_tabelas.configure(state="normal", text="Carregar tabelas")
-        status = f"✔  {len(tabelas)} tabela(s) encontrada(s)." if tabelas else "Nenhuma tabela encontrada."
-        cor = "green" if tabelas else "orange"
-        self.lbl_exp_status.configure(text=status, text_color=cor)
 
     def _ao_mudar_selecionar_todas(self):
         val = self._var_todas.get()
@@ -780,14 +951,25 @@ class ExeConApp(ctk.CTk):
         if pasta:
             self.entry_pasta.delete(0, "end")
             self.entry_pasta.insert(0, pasta)
+            self._atualizar_botao_carga()
 
     def _iniciar_carga(self):
         destino = next((p for p in self._destinos if p['nome'] == self._destino_carga), None)
         if not destino:
             self.lbl_status.configure(text="Destino não encontrado.", text_color="red")
             return
+
+        dialogo = _DialogConfirmacao(
+            self,
+            f"Esta operação irá apagar todos os dados existentes nas tabelas "
+            f"do banco \"{destino['nome']}\" antes de importar.\n\nDeseja continuar?"
+        )
+        if not dialogo.resultado:
+            return
+
         self.btn_iniciar.configure(state="disabled", text="Carregando...")
         self.lbl_status.configure(text="Executando...", text_color="gray")
+        self.progressbar_carga.set(0)
         self._limpar_log()
         db_config = {
             'host': destino['host'], 'port': int(destino['porta']),
@@ -800,8 +982,17 @@ class ExeConApp(ctk.CTk):
 
     def _run_loader(self, csv_folder, db_config):
         from loader import executar_carga
-        executar_carga(csv_folder=csv_folder, db_config=db_config)
+        executar_carga(
+            csv_folder=csv_folder,
+            db_config=db_config,
+            callback_progresso=self._callback_progresso_carga,
+        )
         self._log_queue.put(("__DONE__", None))
+
+    def _callback_progresso_carga(self, concluidas, total):
+        def _update():
+            self.progressbar_carga.set(concluidas / total if total > 0 else 0)
+        self.after(0, _update)
 
     # ── Log e fila ────────────────────────────────────────────────────────────
 
@@ -813,6 +1004,7 @@ class ExeConApp(ctk.CTk):
                 break
             if msg == "__DONE__":
                 self.btn_iniciar.configure(state="normal", text="▶  Iniciar Carga")
+                self.progressbar_carga.set(1)
                 return
             if msg == "__DONE_EXP__":
                 self.btn_exportar.configure(state="normal", text="⬆  Exportar para CSV")
@@ -823,10 +1015,8 @@ class ExeConApp(ctk.CTk):
         self.after(100, self._poll_queue)
 
     def _append_log(self, msg, level):
-        self.log_box.configure(state="normal")
         self.log_box.insert("end", msg + "\n")
         self.log_box.see("end")
-        self.log_box.configure(state="disabled")
         if "Carga finalizada" in msg:
             cor = "green" if "0 erro" in msg else "orange"
             self.lbl_status.configure(text=msg.split("] ", 1)[-1], text_color=cor)
@@ -834,9 +1024,7 @@ class ExeConApp(ctk.CTk):
             self.lbl_status.configure(text="Falha de conexão com o banco.", text_color="red")
 
     def _limpar_log(self):
-        self.log_box.configure(state="normal")
         self.log_box.delete("1.0", "end")
-        self.log_box.configure(state="disabled")
 
     @staticmethod
     def _limpar_form(entries):
@@ -850,6 +1038,38 @@ class ExeConApp(ctk.CTk):
         handler.setFormatter(
             logging.Formatter('%(asctime)s [%(levelname)s] %(message)s', '%Y-%m-%d %H:%M:%S'))
         logger.addHandler(handler)
+
+
+class _DialogConfirmacao(ctk.CTkToplevel):
+    def __init__(self, parent, mensagem):
+        super().__init__(parent)
+        self.title("Confirmação")
+        self.geometry("440x160")
+        self.resizable(False, False)
+        self.grab_set()
+        self.resultado = False
+        self.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(
+            self, text=mensagem, wraplength=400, justify="center"
+        ).grid(row=0, column=0, padx=20, pady=(20, 16))
+
+        frame = ctk.CTkFrame(self, fg_color="transparent")
+        frame.grid(row=1, column=0, pady=(0, 16))
+        ctk.CTkButton(
+            frame, text="Continuar", width=120, command=self._confirmar
+        ).grid(row=0, column=0, padx=8)
+        ctk.CTkButton(
+            frame, text="Cancelar", width=120,
+            fg_color=("gray60", "gray40"), hover_color=("gray50", "gray30"),
+            command=self.destroy
+        ).grid(row=0, column=1, padx=8)
+
+        self.wait_window()
+
+    def _confirmar(self):
+        self.resultado = True
+        self.destroy()
 
 
 class _QueueHandler(logging.Handler):

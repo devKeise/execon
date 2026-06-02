@@ -2,10 +2,12 @@ import csv
 import json
 import logging
 import os
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
 from connectors import obter_conector
+import settings as _settings
 
 logger = logging.getLogger('execon')
 
@@ -57,8 +59,10 @@ def resumo_estado_pendente():
 # Exportação principal
 # ──────────────────────────────────────────────────────────────────────────────
 
-def exportar_tabelas(perfil_origem, schema, tabelas, pasta_destino,
-                     tamanho_lote=TAMANHO_LOTE_PADRAO, callback=None):
+def exportar_tabelas(perfil_origem, schema, tabelas, pasta_destino=None,
+                     tamanho_lote=None, callback=None):
+    pasta_destino = pasta_destino or _settings.get('csv_folder') or 'csvs'
+    tamanho_lote  = tamanho_lote  or int(_settings.get('tamanho_lote') or TAMANHO_LOTE_PADRAO)
     if not tabelas:
         logger.error("Nenhuma tabela selecionada para exportação.")
         return
@@ -82,9 +86,18 @@ def exportar_tabelas(perfil_origem, schema, tabelas, pasta_destino,
     logger.info(f'Origem: {perfil_origem["nome"]} — schema: {schema}')
     logger.info(f'Tabelas: {len(tabelas)} | Lote: {tamanho_lote:,} registros')
 
+    @contextmanager
+    def _abrir():
+        c = conector.conectar(perfil_origem)
+        conector.iniciar_snapshot(c)
+        try:
+            yield c
+        finally:
+            conector.fechar(c)
+
     try:
-        conn = conector.conectar(perfil_origem)
-        conector.iniciar_snapshot(conn)
+        conn_ctx = _abrir()
+        conn = conn_ctx.__enter__()
     except Exception as e:
         logger.error(f'Falha de conexão: {conector.mensagem_erro(e)}')
         return
@@ -193,7 +206,7 @@ def exportar_tabelas(perfil_origem, schema, tabelas, pasta_destino,
                 erros += 1
 
     finally:
-        conector.fechar(conn)
+        conn_ctx.__exit__(None, None, None)
 
     # Limpa estado se tudo concluído sem erros
     if not erros and all(

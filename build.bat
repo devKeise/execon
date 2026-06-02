@@ -30,11 +30,15 @@ python -m PyInstaller ^
     --name="ExeCon" ^
     --collect-data="customtkinter" ^
     --hidden-import="psycopg2" ^
-    --hidden-import="dotenv" ^
     --hidden-import="pyodbc" ^
     --hidden-import="connectors" ^
     --hidden-import="connectors.postgres" ^
     --hidden-import="connectors.sqlserver" ^
+    --hidden-import="keyring.backends.Windows" ^
+    --hidden-import="keyring.backends.SecretService" ^
+    --hidden-import="keyring.util.escape" ^
+    --hidden-import="cryptography" ^
+    --hidden-import="platformdirs" ^
     src/main.py
 
 if errorlevel 1 (
@@ -49,8 +53,8 @@ echo ============================================================
 echo  Build concluido com sucesso!
 echo  Executavel: dist\ExeCon.exe
 echo.
-echo  Copie para a pasta de destino junto com:
-echo    - .env          (credenciais do banco)
-echo    - csvs\         (pasta com os arquivos CSV)
+echo  O executavel e autonomo - nenhum arquivo adicional necessario.
+echo  Configuracoes e perfis sao gerenciados dentro do proprio app
+echo  e salvos em: %LOCALAPPDATA%\ExeCon\ExeCon\
 echo ============================================================
 pause

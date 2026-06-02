@@ -21,6 +21,12 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'src'))
 
+# Aponta settings para pasta temporária durante testes (evita poluir AppData do usuário)
+import settings as _settings_mod
+_TEST_DIR = Path(tempfile.mkdtemp(prefix='execon_test_'))
+_settings_mod._CONFIG_DIR  = _TEST_DIR
+_settings_mod._CONFIG_FILE = _TEST_DIR / 'config.json'
+
 from loader import (
     _deletar_tabela,
     _garantir_schema,
@@ -40,27 +46,36 @@ from extrator import carregar_estado, tem_extracao_pendente, _salvar_estado
 # Fixtures de banco (integração)
 # ==============================================================================
 
+def _carregar_config_teste():
+    """Carrega credenciais do .env.test ou variáveis de ambiente. Skipa se não configurado."""
+    env_test = os.path.join(os.path.dirname(__file__), '..', '.env.test')
+    if os.path.exists(env_test):
+        from dotenv import load_dotenv
+        load_dotenv(env_test, override=True)
+    host = os.getenv('TEST_DB_HOST')
+    if not host:
+        pytest.skip("Credenciais de teste não configuradas. Crie .env.test a partir de .env.test.example")
+    return {
+        'host':     host,
+        'port':     int(os.getenv('TEST_DB_PORT', 5432)),
+        'dbname':   os.getenv('TEST_DB_NAME'),
+        'user':     os.getenv('TEST_DB_USER'),
+        'password': os.getenv('TEST_DB_PASSWORD'),
+        'schema':   'dados',
+    }
+
+
 def _conexao_teste():
     import psycopg2
-    from dotenv import load_dotenv
-    load_dotenv(os.path.join(os.path.dirname(__file__), '..', '.env'), override=True)
+    cfg = _carregar_config_teste()
     return psycopg2.connect(
-        host='204.216.184.244',
-        port=5432,
-        dbname='sfinge',
-        user='postgres',
-        password='#1qaz2wsx!',
-        connect_timeout=5,
+        host=cfg['host'], port=cfg['port'], dbname=cfg['dbname'],
+        user=cfg['user'], password=cfg['password'], connect_timeout=5,
     )
 
-_DB_CONFIG_TESTE = {
-    'host':     '204.216.184.244',
-    'port':     5432,
-    'dbname':   'sfinge',
-    'user':     'postgres',
-    'password': '#1qaz2wsx!',
-    'schema':   'dados',
-}
+
+def _db_config_teste():
+    return _carregar_config_teste()
 
 
 # ==============================================================================
@@ -233,6 +248,95 @@ class TestProfiles(unittest.TestCase):
     def test_salvar_lista_vazia(self):
         profiles.salvar([])
         self.assertEqual(profiles.carregar(), [])
+
+
+# ==============================================================================
+# Testes unitários — settings
+# ==============================================================================
+
+class TestSettings(unittest.TestCase):
+
+    def setUp(self):
+        import settings
+        self._orig_dir  = settings._CONFIG_DIR
+        self._orig_file = settings._CONFIG_FILE
+        self._tmp = Path(tempfile.mkdtemp(prefix='execon_settings_'))
+        settings._CONFIG_DIR  = self._tmp
+        settings._CONFIG_FILE = self._tmp / 'config.json'
+
+    def tearDown(self):
+        import settings
+        settings._CONFIG_DIR  = self._orig_dir
+        settings._CONFIG_FILE = self._orig_file
+
+    def test_retorna_defaults_sem_arquivo(self):
+        import settings
+        cfg = settings.carregar()
+        self.assertEqual(cfg['tamanho_lote'], 10000)
+        self.assertEqual(cfg['csv_folder'], '')  # sem padrão — usuário configura
+
+    def test_salvar_e_carregar(self):
+        import settings
+        settings.salvar({'csv_folder': '/dados', 'tamanho_lote': 5000,
+                         'scripts_folder': 'scripts', 'log_folder': 'logs',
+                         'log_retention_days': 15})
+        cfg = settings.carregar()
+        self.assertEqual(cfg['csv_folder'], '/dados')
+        self.assertEqual(cfg['tamanho_lote'], 5000)
+
+    def test_merge_com_defaults_em_chaves_ausentes(self):
+        import settings
+        settings.salvar({'csv_folder': '/custom'})
+        cfg = settings.carregar()
+        self.assertIn('tamanho_lote', cfg)  # default preenchido
+
+    def test_get_retorna_valor(self):
+        import settings
+        settings.salvar({'tamanho_lote': 999, 'csv_folder': 'x',
+                         'scripts_folder': 'y', 'log_folder': 'z',
+                         'log_retention_days': 7})
+        self.assertEqual(settings.get('tamanho_lote'), 999)
+
+
+# ==============================================================================
+# Testes unitários — credentials
+# ==============================================================================
+
+class TestCredentials(unittest.TestCase):
+
+    def setUp(self):
+        import credentials, settings
+        self._tmp = Path(tempfile.mkdtemp(prefix='execon_cred_'))
+        self._orig_dir  = settings._CONFIG_DIR
+        self._orig_file = settings._CONFIG_FILE
+        settings._CONFIG_DIR  = self._tmp
+        settings._CONFIG_FILE = self._tmp / 'config.json'
+        credentials._CRED_FILE = self._tmp / 'credentials.enc'
+        credentials._KEY_FILE  = self._tmp / '.ckey'
+
+    def tearDown(self):
+        import settings
+        settings._CONFIG_DIR  = self._orig_dir
+        settings._CONFIG_FILE = self._orig_file
+
+    def test_salvar_e_carregar(self):
+        import credentials
+        credentials.salvar_senha('perfil_teste', 'senha123')
+        self.assertEqual(credentials.carregar_senha('perfil_teste'), 'senha123')
+
+    def test_excluir(self):
+        import credentials
+        credentials.salvar_senha('perfil_del', 'abc')
+        credentials.excluir_senha('perfil_del')
+        self.assertEqual(credentials.carregar_senha('perfil_del'), '')
+
+    def test_carregar_inexistente_retorna_vazio(self):
+        import credentials
+        self.assertEqual(credentials.carregar_senha('nao_existe'), '')
+
+    def test_backend_ativo_retorna_string(self):
+        import credentials
+        self.assertIsInstance(credentials.backend_ativo(), str)
 
 
 # ==============================================================================
@@ -423,14 +527,15 @@ class TestCargaCompleta(unittest.TestCase):
         pasta_csvs = os.path.join(os.path.dirname(__file__), '..', 'csvs')
         if not os.path.exists(pasta_csvs):
             self.skipTest("Pasta csvs/ não encontrada")
+        cfg = _db_config_teste()
         self._logger()
-        executar_carga(csv_folder=pasta_csvs, db_config=_DB_CONFIG_TESTE)
+        executar_carga(csv_folder=pasta_csvs, db_config=cfg)
         import psycopg2
         conn = _conexao_teste()
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT count(*) FROM information_schema.tables WHERE table_schema = %s",
-                (_DB_CONFIG_TESTE['schema'],)
+                (cfg['schema'],)
             )
             qtd = cur.fetchone()[0]
         conn.close()
@@ -439,13 +544,14 @@ class TestCargaCompleta(unittest.TestCase):
     def test_pasta_inexistente_nao_levanta_excecao(self):
         self._logger()
         try:
-            executar_carga(csv_folder='/pasta/que/nao/existe', db_config=_DB_CONFIG_TESTE)
+            executar_carga(csv_folder='/pasta/que/nao/existe', db_config=_db_config_teste())
         except Exception as e:
             self.fail(f"executar_carga lançou exceção inesperada: {e}")
 
     def test_credenciais_invalidas_nao_levanta_excecao(self):
         self._logger()
-        db_invalido = {**_DB_CONFIG_TESTE, 'password': 'senha_errada'}
+        cfg = _db_config_teste()
+        db_invalido = {**cfg, 'password': 'senha_errada'}
         try:
             executar_carga(csv_folder='csvs', db_config=db_invalido)
         except Exception as e:
@@ -458,18 +564,33 @@ class TestCargaCompleta(unittest.TestCase):
 
 class TestLogger(unittest.TestCase):
 
+    def _patch_settings(self, tmp, retention=30):
+        import settings
+        orig_cfg  = settings._CONFIG_FILE
+        orig_dir  = settings._CONFIG_DIR
+        settings._CONFIG_DIR  = Path(tmp)
+        settings._CONFIG_FILE = Path(tmp) / 'config.json'
+        settings.salvar({'log_folder': tmp, 'log_retention_days': retention,
+                         'csv_folder': 'csvs', 'scripts_folder': 'scripts',
+                         'tamanho_lote': 10000})
+        return orig_dir, orig_cfg
+
+    def _restore_settings(self, orig_dir, orig_cfg):
+        import settings
+        settings._CONFIG_DIR  = orig_dir
+        settings._CONFIG_FILE = orig_cfg
+
     def test_cria_arquivo_de_log(self):
         with tempfile.TemporaryDirectory() as tmp:
-            os.environ['LOG_FOLDER'] = tmp
-            os.environ['LOG_RETENTION_DAYS'] = '30'
-            import importlib
-            import config
-            importlib.reload(config)
-            import logger as logger_mod
-            importlib.reload(logger_mod)
-            logger_mod.setup_logger()
-            logs = [f for f in os.listdir(tmp) if f.endswith('.log')]
-            self.assertGreater(len(logs), 0)
+            orig = self._patch_settings(tmp)
+            try:
+                import importlib, logger as logger_mod
+                importlib.reload(logger_mod)
+                logger_mod.setup_logger()
+                logs = [f for f in os.listdir(tmp) if f.endswith('.log')]
+                self.assertGreater(len(logs), 0)
+            finally:
+                self._restore_settings(*orig)
 
     def test_limpa_logs_antigos(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -478,15 +599,14 @@ class TestLogger(unittest.TestCase):
             open(antigo, 'w').close()
             data_antiga = (datetime.now() - timedelta(days=31)).timestamp()
             os.utime(antigo, (data_antiga, data_antiga))
-            os.environ['LOG_FOLDER'] = tmp
-            os.environ['LOG_RETENTION_DAYS'] = '30'
-            import importlib
-            import config
-            importlib.reload(config)
-            import logger as logger_mod
-            importlib.reload(logger_mod)
-            logger_mod.setup_logger()
-            self.assertFalse(os.path.exists(antigo))
+            orig = self._patch_settings(tmp, retention=30)
+            try:
+                import importlib, logger as logger_mod
+                importlib.reload(logger_mod)
+                logger_mod.setup_logger()
+                self.assertFalse(os.path.exists(antigo))
+            finally:
+                self._restore_settings(*orig)
 
 
 if __name__ == '__main__':
