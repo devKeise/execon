@@ -1,0 +1,24 @@
+# Credenciais — nunca versionar
+.env
+
+# Dados exportados — gerados localmente
+csvs/
+
+# Logs — gerados localmente
+logs/
+
+# Build PyInstaller
+dist/
+build/
+*.spec
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
