@@ -11,7 +11,7 @@ import settings
 import credentials
 from connectors import obter_conector
 
-APP_VERSION = "v0.5"
+APP_VERSION = "v0.6"
 TIPOS_BANCO = ["postgresql", "sqlserver"]
 LABELS_TIPO = {"postgresql": "PostgreSQL", "sqlserver": "SQL Server"}
 
@@ -61,6 +61,7 @@ class ExeConApp(ctk.CTk):
         self._conn_extracao = None
         self._conector_extracao = None
         self._vars_tabelas = {}
+        self._vars_scripts = {}
 
         self._log_queue = queue.Queue()
         self._setup_log_handler()
@@ -193,7 +194,7 @@ class ExeConApp(ctk.CTk):
         # Status
         self.lbl_status = ctk.CTkLabel(tab, text="Aguardando.", anchor="w",
                                        font=ctk.CTkFont(size=12))
-        self.lbl_status.grid(row=5, column=0, sticky="ew", pady=(0, 4))
+        self.lbl_status.grid(row=6, column=0, sticky="ew", pady=(0, 4))
 
     # ── Aba Extração ──────────────────────────────────────────────────────────
 
@@ -218,10 +219,11 @@ class ExeConApp(ctk.CTk):
         ctk.CTkButton(frame_esq, text="+ Nova Conexão", height=32,
                       command=self._novo_origem).grid(row=2, column=0, sticky="ew", padx=8, pady=8)
 
-        # Painel direito — rolável para acomodar os dois cards
-        frame_dir = ctk.CTkScrollableFrame(tab, fg_color="transparent")
+        # Painel direito
+        frame_dir = ctk.CTkFrame(tab, fg_color="transparent")
         frame_dir.grid(row=0, column=1, sticky="nsew", pady=4)
         frame_dir.grid_columnconfigure(0, weight=1)
+        frame_dir.grid_rowconfigure(1, weight=1)
 
         # Card configuração
         card_cfg = _card(frame_dir)
@@ -268,26 +270,38 @@ class ExeConApp(ctk.CTk):
         self.lbl_orig_status = ctk.CTkLabel(card_cfg, text="", anchor="center")
         self.lbl_orig_status.grid(row=len(campos_orig) + 2, column=0, columnspan=2, pady=(0, 8))
 
-        # Card exportação
-        card_exp = _card(frame_dir)
-        card_exp.grid(row=1, column=0, sticky="ew", pady=(0, 8))
-        card_exp.grid_columnconfigure(1, weight=1)
+        # Sub-tabs: Tabelas | Scripts
+        sub_tabs = ctk.CTkTabview(frame_dir, corner_radius=8)
+        sub_tabs.grid(row=1, column=0, sticky="nsew")
+        sub_tabs.add("  Tabelas  ")
+        sub_tabs.add("  Scripts  ")
 
-        _titulo(card_exp, "  Exportar para CSV").grid(
-            row=0, column=0, columnspan=3, sticky="w", padx=12, pady=(10, 6))
+        self._build_sub_tabelas(sub_tabs.tab("  Tabelas  "))
+        self._build_sub_scripts(sub_tabs.tab("  Scripts  "))
 
-        ctk.CTkLabel(card_exp, text="Schema:", anchor="e").grid(
-            row=1, column=0, padx=(12, 8), pady=(0, 8), sticky="e")
-        self._entry_schema_exp = ctk.CTkEntry(card_exp, placeholder_text="dados")
-        self._entry_schema_exp.grid(row=1, column=1, sticky="ew", pady=(0, 8))
+        self._verificar_estado_pendente()
+        self._sincronizar_origens()
+
+    def _build_sub_tabelas(self, tab):
+        tab.grid_columnconfigure(0, weight=1)
+        tab.grid_rowconfigure(2, weight=1)
+
+        frame_schema = ctk.CTkFrame(tab, fg_color="transparent")
+        frame_schema.grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 4))
+        frame_schema.grid_columnconfigure(1, weight=1)
+
+        ctk.CTkLabel(frame_schema, text="Schema:", anchor="e").grid(
+            row=0, column=0, padx=(0, 8), sticky="e")
+        self._entry_schema_exp = ctk.CTkEntry(frame_schema, placeholder_text="dados")
+        self._entry_schema_exp.grid(row=0, column=1, sticky="ew")
         self.btn_carregar_tabelas = ctk.CTkButton(
-            card_exp, text="Carregar tabelas", width=130,
+            frame_schema, text="Carregar tabelas", width=130,
             command=self._carregar_tabelas)
-        self.btn_carregar_tabelas.grid(row=1, column=2, padx=(8, 12), pady=(0, 8))
+        self.btn_carregar_tabelas.grid(row=0, column=2, padx=(8, 0))
 
-        # Seleção de tabelas — cabeçalho (oculto até carregar)
-        self._frame_sel_header = ctk.CTkFrame(card_exp, fg_color="transparent")
-        self._frame_sel_header.grid(row=2, column=0, columnspan=3, sticky="ew", padx=12, pady=(0, 4))
+        # Cabeçalho de seleção (oculto até carregar)
+        self._frame_sel_header = ctk.CTkFrame(tab, fg_color="transparent")
+        self._frame_sel_header.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 4))
         self._var_todas = ctk.BooleanVar(value=False)
         self._chk_todas = ctk.CTkCheckBox(
             self._frame_sel_header, text="Selecionar todas",
@@ -296,14 +310,13 @@ class ExeConApp(ctk.CTk):
         self.lbl_qtd_tabelas = ctk.CTkLabel(
             self._frame_sel_header, text="", text_color="gray60")
         self.lbl_qtd_tabelas.pack(side="right")
-        self._frame_sel_header.grid_remove()  # oculto até carregar
+        self._frame_sel_header.grid_remove()
 
-        # Lista de tabelas com scroll
-        self._frame_tabelas = ctk.CTkScrollableFrame(card_exp, height=150)
-        self._frame_tabelas.grid(row=3, column=0, columnspan=3, sticky="ew", padx=12, pady=(0, 8))
+        # Lista de tabelas
+        self._frame_tabelas = ctk.CTkScrollableFrame(tab, height=130)
+        self._frame_tabelas.grid(row=2, column=0, sticky="nsew", padx=12, pady=(0, 8))
         self._frame_tabelas.grid_columnconfigure(0, weight=1)
 
-        # Placeholder antes de carregar
         self._lbl_placeholder_tabelas = ctk.CTkLabel(
             self._frame_tabelas,
             text="Informe o schema e clique em \"Carregar tabelas\" para listar as tabelas disponíveis.",
@@ -311,9 +324,9 @@ class ExeConApp(ctk.CTk):
         )
         self._lbl_placeholder_tabelas.grid(row=0, column=0, pady=20, padx=10)
 
-        # Progresso e ações de exportação
-        frame_btn_exp = ctk.CTkFrame(card_exp, fg_color="transparent")
-        frame_btn_exp.grid(row=4, column=0, columnspan=3, pady=(0, 12))
+        # Ações
+        frame_btn_exp = ctk.CTkFrame(tab, fg_color="transparent")
+        frame_btn_exp.grid(row=3, column=0, pady=(0, 8))
         frame_btn_exp.grid_columnconfigure(0, weight=1)
 
         frame_acoes = ctk.CTkFrame(frame_btn_exp, fg_color="transparent")
@@ -338,9 +351,73 @@ class ExeConApp(ctk.CTk):
         self.lbl_exp_status = ctk.CTkLabel(frame_btn_exp, text="", anchor="center")
         self.lbl_exp_status.grid(row=2, column=0, pady=(2, 0))
 
-        self._verificar_estado_pendente()
+    def _build_sub_scripts(self, tab):
+        tab.grid_columnconfigure(0, weight=1)
+        tab.grid_rowconfigure(2, weight=1)
 
-        self._sincronizar_origens()
+        # Seletor de pasta
+        frame_pasta = ctk.CTkFrame(tab, fg_color="transparent")
+        frame_pasta.grid(row=0, column=0, sticky="ew", padx=12, pady=(8, 4))
+        frame_pasta.grid_columnconfigure(1, weight=1)
+
+        ctk.CTkLabel(frame_pasta, text="Pasta scripts:", anchor="e").grid(
+            row=0, column=0, padx=(0, 8))
+        self._entry_pasta_scripts = ctk.CTkEntry(
+            frame_pasta, placeholder_text="Selecione a pasta com os scripts .sql...")
+        pasta_scripts = settings.get('scripts_folder') or ''
+        if pasta_scripts:
+            self._entry_pasta_scripts.insert(0, pasta_scripts)
+        self._entry_pasta_scripts.grid(row=0, column=1, sticky="ew", padx=(0, 8))
+        ctk.CTkButton(
+            frame_pasta, text="...", width=36,
+            command=self._selecionar_pasta_scripts
+        ).grid(row=0, column=2, padx=(0, 8))
+        self.btn_carregar_scripts = ctk.CTkButton(
+            frame_pasta, text="Carregar lista", width=120,
+            command=self._carregar_scripts)
+        self.btn_carregar_scripts.grid(row=0, column=3)
+
+        # Cabeçalho de seleção (oculto até carregar)
+        self._frame_sel_scripts_header = ctk.CTkFrame(tab, fg_color="transparent")
+        self._frame_sel_scripts_header.grid(row=1, column=0, sticky="ew", padx=12, pady=(0, 4))
+        self._var_todos_scripts = ctk.BooleanVar(value=False)
+        ctk.CTkCheckBox(
+            self._frame_sel_scripts_header, text="Selecionar todos",
+            variable=self._var_todos_scripts, command=self._ao_selecionar_todos_scripts
+        ).pack(side="left")
+        self._lbl_qtd_scripts = ctk.CTkLabel(
+            self._frame_sel_scripts_header, text="", text_color="gray60")
+        self._lbl_qtd_scripts.pack(side="right")
+        self._frame_sel_scripts_header.grid_remove()
+
+        # Lista de scripts
+        self._frame_scripts = ctk.CTkScrollableFrame(tab, height=130)
+        self._frame_scripts.grid(row=2, column=0, sticky="nsew", padx=12, pady=(0, 8))
+        self._frame_scripts.grid_columnconfigure(0, weight=1)
+
+        self._lbl_placeholder_scripts = ctk.CTkLabel(
+            self._frame_scripts,
+            text="Informe a pasta e clique em \"Carregar lista\" para listar os scripts disponíveis.",
+            text_color="gray55", wraplength=380, justify="center"
+        )
+        self._lbl_placeholder_scripts.grid(row=0, column=0, pady=20, padx=10)
+
+        # Ações
+        frame_btn_scr = ctk.CTkFrame(tab, fg_color="transparent")
+        frame_btn_scr.grid(row=3, column=0, pady=(0, 8))
+
+        self.btn_executar_scripts = ctk.CTkButton(
+            frame_btn_scr, text="⬆  Executar Scripts", height=38,
+            font=ctk.CTkFont(size=13, weight="bold"),
+            state="disabled", command=self._executar_scripts)
+        self.btn_executar_scripts.pack(side="left", padx=6)
+
+        self.lbl_progresso_scripts = ctk.CTkLabel(
+            tab, text="", anchor="center", text_color="gray60")
+        self.lbl_progresso_scripts.grid(row=4, column=0, pady=(0, 2))
+
+        self.lbl_scripts_status = ctk.CTkLabel(tab, text="", anchor="center")
+        self.lbl_scripts_status.grid(row=5, column=0, pady=(0, 4))
 
     # ── Aba Importação ────────────────────────────────────────────────────────
 
@@ -759,6 +836,110 @@ class ExeConApp(ctk.CTk):
         for var in self._vars_tabelas.values():
             var.set(val)
 
+    # ── Ações — Scripts ───────────────────────────────────────────────────────
+
+    def _selecionar_pasta_scripts(self):
+        pasta = filedialog.askdirectory()
+        if pasta:
+            self._entry_pasta_scripts.delete(0, "end")
+            self._entry_pasta_scripts.insert(0, pasta)
+
+    def _carregar_scripts(self):
+        pasta = self._entry_pasta_scripts.get().strip()
+        if not pasta:
+            self.lbl_scripts_status.configure(
+                text="✘  Informe a pasta de scripts.", text_color="red")
+            return
+        import script_runner
+        scripts = script_runner.listar_scripts(pasta)
+        self._exibir_scripts(scripts)
+
+    def _exibir_scripts(self, scripts):
+        for w in self._frame_scripts.winfo_children():
+            w.destroy()
+        self._vars_scripts = {}
+
+        if not scripts:
+            self._frame_sel_scripts_header.grid_remove()
+            ctk.CTkLabel(
+                self._frame_scripts,
+                text="Nenhum script .sql encontrado nesta pasta.",
+                text_color="gray55"
+            ).grid(row=0, column=0, pady=20)
+            self.btn_executar_scripts.configure(state="disabled")
+            self.lbl_scripts_status.configure(
+                text="Nenhum script encontrado.", text_color="orange")
+            return
+
+        self._frame_sel_scripts_header.grid()
+        for i, script in enumerate(scripts):
+            var = ctk.BooleanVar(value=True)
+            label = script['nome']
+            if script.get('descricao'):
+                label += f"  —  {script['descricao']}"
+            label += f"  ({script.get('timeout', 300)}s)"
+            ctk.CTkCheckBox(
+                self._frame_scripts, text=label, variable=var
+            ).grid(row=i, column=0, sticky="w", padx=8, pady=2)
+            self._vars_scripts[script['nome']] = (var, script)
+
+        self._var_todos_scripts.set(True)
+        self._lbl_qtd_scripts.configure(text=f"{len(scripts)} script(s)")
+        self.btn_executar_scripts.configure(state="normal")
+        self.lbl_scripts_status.configure(
+            text=f"✔  {len(scripts)} script(s) encontrado(s).", text_color="green")
+
+    def _ao_selecionar_todos_scripts(self):
+        val = self._var_todos_scripts.get()
+        for var, _ in self._vars_scripts.values():
+            var.set(val)
+
+    def _executar_scripts(self):
+        if self._idx_origem < 0 or self._idx_origem >= len(self._origens):
+            self.lbl_scripts_status.configure(
+                text="✘  Selecione uma conexão de origem.", text_color="red")
+            return
+        selecionados = [
+            script for _, (var, script) in self._vars_scripts.items() if var.get()
+        ]
+        if not selecionados:
+            self.lbl_scripts_status.configure(
+                text="✘  Selecione ao menos um script.", text_color="red")
+            return
+        perfil = self._origens[self._idx_origem]
+        pasta = settings.get('csv_folder') or 'csvs'
+        from config import TAMANHO_LOTE
+        self.btn_executar_scripts.configure(state="disabled", text="Executando...")
+        self.lbl_progresso_scripts.configure(text="Iniciando execução...", text_color="gray60")
+        self.lbl_scripts_status.configure(text="")
+        threading.Thread(
+            target=self._run_executar_scripts,
+            args=(perfil, selecionados, pasta, TAMANHO_LOTE),
+            daemon=True
+        ).start()
+        self.after(100, self._poll_queue)
+
+    def _run_executar_scripts(self, perfil, scripts, pasta, tamanho_lote):
+        import script_runner
+        script_runner.executar_scripts(perfil, scripts, pasta,
+                                       tamanho_lote=tamanho_lote,
+                                       callback=self._callback_scripts)
+        self._log_queue.put(("__DONE_SCRIPTS__", None))
+
+    def _callback_scripts(self, nome, status, lote, registros):
+        def _update():
+            if status == 'concluido':
+                texto = f"✔  {nome} — {lote} lote(s), {registros:,} registros"
+                cor = "green"
+            elif status == 'em_progresso':
+                texto = f"⟳  {nome} — lote {lote} ({registros:,} registros exportados)"
+                cor = "gray70"
+            else:
+                texto = f"✘  {nome} — erro"
+                cor = "red"
+            self.lbl_progresso_scripts.configure(text=texto, text_color=cor)
+        self.after(0, _update)
+
     def _verificar_estado_pendente(self):
         from extrator import tem_extracao_pendente, resumo_estado_pendente
         if tem_extracao_pendente():
@@ -1010,6 +1191,10 @@ class ExeConApp(ctk.CTk):
                 self.btn_exportar.configure(state="normal", text="⬆  Exportar para CSV")
                 self.lbl_exp_status.configure(text="✔  Exportação concluída.", text_color="green")
                 self._verificar_estado_pendente()
+                return
+            if msg == "__DONE_SCRIPTS__":
+                self.btn_executar_scripts.configure(state="normal", text="⬆  Executar Scripts")
+                self.lbl_scripts_status.configure(text="✔  Execução concluída.", text_color="green")
                 return
             self._append_log(msg, level)
         self.after(100, self._poll_queue)
