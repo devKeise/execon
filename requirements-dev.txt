@@ -1,0 +1,19 @@
+# Dependências de desenvolvimento e teste
+# Instale com: pip install -r requirements-dev.txt
+
+# Runtime (já em requirements.txt)
+-r requirements.txt
+
+# Framework de testes
+pytest>=7.4
+pytest-timeout>=2.1    # --timeout global; evita testes presos em deadlock
+pytest-mock>=3.12      # monkeypatch conveniente (pytest-style)
+
+# Cobertura de código
+pytest-cov>=4.1        # pytest --cov=src --cov-report=term-missing
+
+# Qualidade
+flake8>=6.0            # lint básico
+
+# Agente de testes inteligente (scripts/agente_testes.py)
+anthropic>=0.40        # Claude API para análise de falhas

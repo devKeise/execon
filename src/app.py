@@ -11,7 +11,7 @@ import settings
 import credentials
 from connectors import obter_conector
 
-APP_VERSION = "v0.6"
+APP_VERSION = "v0.8"
 TIPOS_BANCO = ["postgresql", "sqlserver"]
 LABELS_TIPO = {"postgresql": "PostgreSQL", "sqlserver": "SQL Server"}
 
@@ -110,9 +110,9 @@ class ExeConApp(ctk.CTk):
     def _build_aba_carga(self):
         tab = self.tabview.tab("  ▶  Carga  ")
         tab.grid_columnconfigure(0, weight=1)
-        tab.grid_rowconfigure(3, weight=1)
+        tab.grid_rowconfigure(6, weight=1)
 
-        # Card Pasta CSV
+        # Card Pasta CSV — row 0
         card_pasta = _card(tab)
         card_pasta.grid(row=0, column=0, sticky="ew", pady=(8, 6))
         card_pasta.grid_columnconfigure(1, weight=1)
@@ -133,7 +133,7 @@ class ExeConApp(ctk.CTk):
             frame_pasta, text="...", width=36, command=self._selecionar_pasta
         ).grid(row=0, column=1)
 
-        # Card Banco Destino
+        # Card Banco Destino — row 1
         card_dest = _card(tab)
         card_dest.grid(row=1, column=0, sticky="ew", pady=(0, 6))
         card_dest.grid_columnconfigure(1, weight=1)
@@ -146,7 +146,7 @@ class ExeConApp(ctk.CTk):
             card_dest, command=self._ao_mudar_destino_carga)
         self._opt_destino.grid(row=1, column=1, sticky="w", pady=(0, 10))
 
-        # Card Banco Origem (opcional)
+        # Card Banco Origem (opcional) — row 2
         card_orig = _card(tab)
         card_orig.grid(row=2, column=0, sticky="ew", pady=(0, 6))
         card_orig.grid_columnconfigure(1, weight=1)
@@ -164,37 +164,36 @@ class ExeConApp(ctk.CTk):
             card_orig, command=lambda v: setattr(self, '_origem_carga', v))
         self._opt_origem.grid(row=2, column=1, sticky="w", pady=(0, 10))
 
-        # Aviso de configuração pendente
+        # Aviso de configuração pendente — row 3 (linha própria, sem sobreposição)
         self._lbl_sem_perfil_carga = ctk.CTkLabel(tab, text="", text_color="orange", anchor="w")
-        self._lbl_sem_perfil_carga.grid(row=3, column=0, sticky="w", padx=4)
+        self._lbl_sem_perfil_carga.grid(row=3, column=0, sticky="ew", padx=4, pady=(2, 0))
 
-        # Botão principal
+        # Botão principal — row 4 (separado do label de aviso)
         self.btn_iniciar = ctk.CTkButton(
             tab, text="▶  Iniciar Carga", height=42, width=220,
             font=ctk.CTkFont(size=14, weight="bold"),
             command=self._iniciar_carga
         )
-        self.btn_iniciar.grid(row=3, column=0, pady=6)
+        self.btn_iniciar.grid(row=4, column=0, pady=6)
 
-        # Barra de progresso
+        # Barra de progresso — row 5
         self.progressbar_carga = ctk.CTkProgressBar(tab)
         self.progressbar_carga.set(0)
-        self.progressbar_carga.grid(row=4, column=0, columnspan=2, sticky="ew", pady=(0, 4))
+        self.progressbar_carga.grid(row=5, column=0, columnspan=2, sticky="ew", pady=(0, 4))
 
-        # Log
-        tab.grid_rowconfigure(5, weight=1)
+        # Log — row 6 (expande)
         self.log_box = ctk.CTkTextbox(tab, font=("Courier New", 11), wrap="none")
-        self.log_box.grid(row=5, column=0, sticky="nsew", pady=(0, 6))
+        self.log_box.grid(row=6, column=0, sticky="nsew", pady=(0, 6))
         # Permite seleção e cópia (Ctrl+C, Ctrl+A) mas bloqueia digitação
         self.log_box._textbox.bind(
             "<Key>",
             lambda e: "break" if not (e.state & 4) else None
         )
 
-        # Status
+        # Status — row 7
         self.lbl_status = ctk.CTkLabel(tab, text="Aguardando.", anchor="w",
                                        font=ctk.CTkFont(size=12))
-        self.lbl_status.grid(row=6, column=0, sticky="ew", pady=(0, 4))
+        self.lbl_status.grid(row=7, column=0, sticky="ew", pady=(0, 4))
 
     # ── Aba Extração ──────────────────────────────────────────────────────────
 
@@ -219,11 +218,10 @@ class ExeConApp(ctk.CTk):
         ctk.CTkButton(frame_esq, text="+ Nova Conexão", height=32,
                       command=self._novo_origem).grid(row=2, column=0, sticky="ew", padx=8, pady=8)
 
-        # Painel direito
-        frame_dir = ctk.CTkFrame(tab, fg_color="transparent")
+        # Painel direito — rolável para acomodar configuração + sub-tabs
+        frame_dir = ctk.CTkScrollableFrame(tab, fg_color="transparent")
         frame_dir.grid(row=0, column=1, sticky="nsew", pady=4)
         frame_dir.grid_columnconfigure(0, weight=1)
-        frame_dir.grid_rowconfigure(1, weight=1)
 
         # Card configuração
         card_cfg = _card(frame_dir)
@@ -233,8 +231,8 @@ class ExeConApp(ctk.CTk):
         _titulo(card_cfg, "  Configuração").grid(row=0, column=0, columnspan=2, sticky="w", padx=12, pady=(10, 6))
 
         campos_orig = [
-            ("Nome:",    "nome",    False),
             ("Tipo:",    "tipo",    False),
+            ("Nome:",    "nome",    False),
             ("Host:",    "host",    False),
             ("Porta:",   "porta",   False),
             ("Banco:",   "banco",   False),
@@ -271,8 +269,8 @@ class ExeConApp(ctk.CTk):
         self.lbl_orig_status.grid(row=len(campos_orig) + 2, column=0, columnspan=2, pady=(0, 8))
 
         # Sub-tabs: Tabelas | Scripts
-        sub_tabs = ctk.CTkTabview(frame_dir, corner_radius=8)
-        sub_tabs.grid(row=1, column=0, sticky="nsew")
+        sub_tabs = ctk.CTkTabview(frame_dir, corner_radius=8, height=260)
+        sub_tabs.grid(row=1, column=0, sticky="ew")
         sub_tabs.add("  Tabelas  ")
         sub_tabs.add("  Scripts  ")
 
@@ -454,6 +452,7 @@ class ExeConApp(ctk.CTk):
         _titulo(card_cfg, "  Configuração").grid(row=0, column=0, columnspan=2, sticky="w", padx=12, pady=(10, 6))
 
         campos_dest = [
+            ("Tipo:",    "tipo",    False),
             ("Nome:",    "nome",    False),
             ("Host:",    "host",    False),
             ("Porta:",   "porta",   False),
@@ -466,7 +465,12 @@ class ExeConApp(ctk.CTk):
         for i, (label, key, is_pw) in enumerate(campos_dest):
             ctk.CTkLabel(card_cfg, text=label, anchor="e").grid(
                 row=i + 1, column=0, padx=(12, 8), pady=5, sticky="e")
-            w = ctk.CTkEntry(card_cfg, show="•" if is_pw else "")
+            if key == 'tipo':
+                w = ctk.CTkOptionMenu(card_cfg, values=list(LABELS_TIPO.values()),
+                                      command=lambda v, k='tipo': None)
+                w.set(LABELS_TIPO['postgresql'])
+            else:
+                w = ctk.CTkEntry(card_cfg, show="•" if is_pw else "")
             w.grid(row=i + 1, column=1, sticky="ew", pady=5, padx=(0, 12))
             self._entries_dest[key] = w
 
@@ -1035,6 +1039,7 @@ class ExeConApp(ctk.CTk):
     def _novo_destino(self):
         self._idx_destino = -1
         self._limpar_form(self._entries_dest)
+        self._entries_dest['tipo'].set(LABELS_TIPO['postgresql'])
         self.btn_excluir_dest.configure(state="disabled")
         self.lbl_dest_status.configure(text="")
         self._rebuild_lista(self._frame_lista_dest, self._destinos, -1, self._selecionar_destino)
@@ -1042,8 +1047,11 @@ class ExeConApp(ctk.CTk):
 
     def _preencher_form_dest(self, p):
         for key, w in self._entries_dest.items():
-            w.delete(0, "end")
-            w.insert(0, p.get(key, ''))
+            if key == 'tipo':
+                w.set(LABELS_TIPO.get(p.get(key, 'postgresql'), LABELS_TIPO['postgresql']))
+            else:
+                w.delete(0, "end")
+                w.insert(0, p.get(key, ''))
 
     def _validar_form_dest(self):
         obrigatorios = [('nome', 'Nome'), ('host', 'Host'), ('porta', 'Porta'),
@@ -1071,7 +1079,10 @@ class ExeConApp(ctk.CTk):
                 self.lbl_dest_status.configure(
                     text=f"✘  Já existe um destino com o nome \"{nome}\".", text_color="red")
                 return
-        novo = {k: w.get().strip() for k, w in self._entries_dest.items()}
+        tipo_label = self._entries_dest['tipo'].get()
+        tipo_key = next(k for k, v in LABELS_TIPO.items() if v == tipo_label)
+        novo = {k: (w.get().strip() if k != 'tipo' else tipo_key)
+                for k, w in self._entries_dest.items()}
         if 0 <= self._idx_destino < len(self._destinos):
             nome_ant = self._destinos[self._idx_destino]['nome']
             self._destinos[self._idx_destino] = novo
@@ -1109,17 +1120,14 @@ class ExeConApp(ctk.CTk):
             return
         self.lbl_dest_status.configure(text="Testando conexão...", text_color="gray")
         self.update()
-        import psycopg2
+        tipo_label = self._entries_dest['tipo'].get()
+        tipo_key = next(k for k, v in LABELS_TIPO.items() if v == tipo_label)
+        perfil = {k: (w.get().strip() if k != 'tipo' else tipo_key)
+                  for k, w in self._entries_dest.items()}
         try:
-            conn = psycopg2.connect(
-                host=self._entries_dest['host'].get().strip(),
-                port=int(self._entries_dest['porta'].get().strip()),
-                dbname=self._entries_dest['banco'].get().strip(),
-                user=self._entries_dest['usuario'].get().strip(),
-                password=self._entries_dest['senha'].get(),
-                connect_timeout=5,
-            )
-            conn.close()
+            c = obter_conector(tipo_key)
+            conn = c.conectar(perfil)
+            c.fechar(conn)
             self.lbl_dest_status.configure(text="✔  Conexão realizada com sucesso.", text_color="green")
         except Exception as e:
             from connectors.base import ConectorBase

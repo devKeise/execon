@@ -609,5 +609,136 @@ class TestLogger(unittest.TestCase):
                 self._restore_settings(*orig)
 
 
+# ==============================================================================
+# Testes unitários — script_runner
+# ==============================================================================
+
+class TestScriptRunner(unittest.TestCase):
+
+    def setUp(self):
+        self.tmpdir = tempfile.mkdtemp()
+        import script_runner as sr
+        self.sr = sr
+        # Redireciona arquivo de estado para pasta temporária
+        self._estado_original = sr._ESTADO_ARQUIVO
+        sr._ESTADO_ARQUIVO = Path(self.tmpdir) / 'estado_scripts.json'
+
+    def tearDown(self):
+        self.sr._ESTADO_ARQUIVO = self._estado_original
+        import shutil
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
+
+    def _criar_script(self, nome, conteudo):
+        caminho = os.path.join(self.tmpdir, nome)
+        with open(caminho, 'w', encoding='utf-8') as f:
+            f.write(conteudo)
+        return caminho
+
+    # ── ler_metadados_script ──────────────────────────────────────────────
+
+    def test_metadados_padrao(self):
+        """Sem comentários de metadados: retorna valores padrão"""
+        caminho = self._criar_script('s.sql', 'SELECT 1')
+        meta = self.sr.ler_metadados_script(caminho)
+        self.assertEqual(meta['timeout'], self.sr.TIMEOUT_PADRAO)
+        self.assertEqual(meta['descricao'], '')
+
+    def test_metadados_timeout(self):
+        """-- TIMEOUT: N extrai valor numérico"""
+        caminho = self._criar_script('s.sql', '-- TIMEOUT: 600\nSELECT 1')
+        meta = self.sr.ler_metadados_script(caminho)
+        self.assertEqual(meta['timeout'], 600)
+
+    def test_metadados_descricao(self):
+        """-- DESCRIPTION: texto extrai a descrição"""
+        caminho = self._criar_script('s.sql', '-- DESCRIPTION: Extrai cargos\nSELECT 1')
+        meta = self.sr.ler_metadados_script(caminho)
+        self.assertEqual(meta['descricao'], 'Extrai cargos')
+
+    def test_metadados_completos(self):
+        """TIMEOUT e DESCRIPTION juntos"""
+        conteudo = '-- TIMEOUT: 900\n-- DESCRIPTION: Relatório completo\nSELECT 1'
+        caminho = self._criar_script('s.sql', conteudo)
+        meta = self.sr.ler_metadados_script(caminho)
+        self.assertEqual(meta['timeout'], 900)
+        self.assertEqual(meta['descricao'], 'Relatório completo')
+
+    def test_metadados_para_no_primeiro_nao_comentario(self):
+        """Metadados após código SQL (fora dos comentários iniciais) são ignorados"""
+        conteudo = 'SELECT 1\n-- TIMEOUT: 999'
+        caminho = self._criar_script('s.sql', conteudo)
+        meta = self.sr.ler_metadados_script(caminho)
+        self.assertEqual(meta['timeout'], self.sr.TIMEOUT_PADRAO)
+
+    # ── listar_scripts ────────────────────────────────────────────────────
+
+    def test_listar_pasta_inexistente(self):
+        resultado = self.sr.listar_scripts('/pasta/que/nao/existe/jamais')
+        self.assertEqual(resultado, [])
+
+    def test_listar_pasta_vazia(self):
+        resultado = self.sr.listar_scripts(self.tmpdir)
+        self.assertEqual(resultado, [])
+
+    def test_listar_ignora_nao_sql(self):
+        self._criar_script('arq.txt', 'SELECT 1')
+        resultado = self.sr.listar_scripts(self.tmpdir)
+        self.assertEqual(resultado, [])
+
+    def test_listar_retorna_nome_e_caminho(self):
+        self._criar_script('tab_01.sql', 'SELECT 1')
+        resultado = self.sr.listar_scripts(self.tmpdir)
+        self.assertEqual(len(resultado), 1)
+        self.assertEqual(resultado[0]['nome'], 'tab_01')
+        self.assertTrue(resultado[0]['caminho'].endswith('tab_01.sql'))
+
+    def test_listar_ordenado_alfabeticamente(self):
+        for nome in ['c.sql', 'a.sql', 'b.sql']:
+            self._criar_script(nome, 'SELECT 1')
+        resultado = self.sr.listar_scripts(self.tmpdir)
+        self.assertEqual([s['nome'] for s in resultado], ['a', 'b', 'c'])
+
+    # ── carregar_estado / tem_scripts_pendentes / resumo ─────────────────
+
+    def test_carregar_estado_sem_arquivo(self):
+        estado = self.sr.carregar_estado()
+        self.assertEqual(estado, {})
+
+    def test_carregar_estado_arquivo_corrompido(self):
+        with open(self.sr._ESTADO_ARQUIVO, 'w') as f:
+            f.write('{ json invalido }}}')
+        estado = self.sr.carregar_estado()
+        self.assertEqual(estado, {})
+
+    def test_tem_scripts_pendentes_sem_estado(self):
+        self.assertFalse(self.sr.tem_scripts_pendentes())
+
+    def test_tem_scripts_pendentes_com_em_progresso(self):
+        estado = {'scripts': {
+            's1': {'status': 'concluido'},
+            's2': {'status': 'em_progresso'},
+        }}
+        self.sr._salvar_estado(estado)
+        self.assertTrue(self.sr.tem_scripts_pendentes())
+
+    def test_tem_scripts_pendentes_todos_concluidos(self):
+        estado = {'scripts': {
+            's1': {'status': 'concluido'},
+            's2': {'status': 'concluido'},
+        }}
+        self.sr._salvar_estado(estado)
+        self.assertFalse(self.sr.tem_scripts_pendentes())
+
+    def test_resumo_scripts_pendentes_formato(self):
+        estado = {'scripts': {
+            's1': {'status': 'concluido'},
+            's2': {'status': 'em_progresso'},
+            's3': {'status': 'concluido'},
+        }}
+        self.sr._salvar_estado(estado)
+        resumo = self.sr.resumo_scripts_pendentes()
+        self.assertIn('2/3', resumo)
+
+
 if __name__ == '__main__':
     unittest.main()

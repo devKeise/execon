@@ -2,7 +2,37 @@
 
 ## Histórico de Versões
 
-### v0.6 — Extração via Scripts SQL *(planejada)*
+### v0.9 — Segurança e Logs *(planejada)*
+
+> Plano completo em `PLANEJAMENTO_V09.md`
+
+**Motivação**: dados de conexão (host, porta, banco, usuário) ficam em texto puro no
+`profiles.json`. Logs insuficientes para diagnóstico remoto quando o app falha fora do
+ambiente de desenvolvimento.
+
+- Criptografia DPAPI do `profiles.json` inteiro — vinculada à conta do usuário Windows, sem chave em disco
+- Fallback Fernet com PBKDF2 para Linux/testes (substitui chave aleatória atual)
+- Migração automática: versões antigas em texto puro são lidas e re-salvas criptografadas
+- Três camadas de log: `execucao/` (30 dias), `auditoria/` (permanente), `debug/` (parametrizável)
+- Correlation ID em todas as mensagens de uma mesma execução do pipeline
+- `SensitiveDataFilter`: mascara senhas e CPFs automaticamente em todos os handlers
+- Log de auditoria com usuário Windows (`getpass.getuser()`), perfil de origem/destino, hash SHA-256 do CSV
+
+---
+
+### v0.8 — Multi-banco no destino *(atual)*
+- Campo "Tipo" adicionado como primeiro item no formulário de Importação (destino)
+- `_testar_destino` refatorado para usar `obter_conector()` — PostgreSQL e SQL Server suportados como destino
+- Campo "Tipo" movido para primeira posição também no formulário de Extração (origem)
+- Perfis de destino agora armazenam o tipo (`postgresql` / `sqlserver`) junto com os demais dados
+
+### v0.7 — Robustez e Qualidade
+- `cursor.nextset()` em `script_runner.py`: suporte a scripts com múltiplos resultsets (stored procedures, scripts com statements informativos antes do SELECT principal)
+- CustomTkinter fixado em `>=5.3.0`: corrige bugs de layout em `CTkTabview > CTkScrollableFrame` (Issue #2655) que causava sub-tabs cortadas no Windows
+- Testes unitários para `script_runner`: `TestScriptRunner` com 10 casos cobrindo metadados, listagem e estado
+- Documentação `PESQUISA_MELHORIAS.md` com análise das 6 áreas pesquisadas e status de cada uma
+
+### v0.6 — Extração via Scripts SQL *(concluída)*
 - Nova aba "Scripts" dentro de Extração para execução de queries complexas
 - Suporte a scripts SQL Server com CTEs, subqueries, múltiplos JOINs
 - Pasta de scripts configurável (gerenciada via aba Configurações — v0.5)
@@ -300,9 +330,10 @@ pyinstaller --onefile --windowed --name="ExeCon" src/main.py
 ## Pré-requisitos para Rodar (modo .exe)
 
 - [ ] Windows 10+
-- [ ] Arquivo `.env` na mesma pasta do `ExeCon.exe`
-- [ ] Pasta `csvs/` na mesma pasta do `ExeCon.exe`
-- [ ] Acesso de rede ao PostgreSQL de homologação da empresa
+- [ ] Acesso de rede ao banco de dados
+- [ ] **ODBC Driver 17 for SQL Server** — obrigatório apenas para usar a aba Extração com origem SQL Server; não é necessário para carregar CSVs no PostgreSQL
+  - Download gratuito: https://aka.ms/odbc17
+  - Instalador `.msi` da Microsoft, não requer Python nem reinicialização na maioria dos casos
 
 ---
 
@@ -539,8 +570,9 @@ connectors/
 | Fase 3 | Interface gráfica + geração do .exe | ✅ Concluída |
 | Fase 4 | Sistema de perfis de conexão | ✅ Concluída (v0.2) |
 | Fase 1 | Extração automática + visual reformulado | ✅ Concluída (v0.3) |
-| Fase 5 | Configurações no app + segurança de senhas | 📋 Planejada (v0.5) |
-| Fase 6 | Extração via scripts SQL complexos | 📋 Planejada (v0.6) |
+| Fase 5 | Configurações no app + segurança de senhas | ✅ Concluída (v0.5) |
+| Fase 6 | Extração via scripts SQL complexos | ✅ Concluída (v0.6) |
+| Fase 7 | Robustez, qualidade e documentação de melhorias | ✅ Concluída (v0.7) |
 | Fase 1 | Exportação automática do banco de produção do TJ | ⏳ Fora do escopo por ora |
 
 ---

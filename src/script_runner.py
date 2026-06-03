@@ -168,6 +168,29 @@ def executar_scripts(perfil_origem, scripts_selecionados, pasta_destino=None,
                     cursor.timeout = timeout
 
                 cursor.execute(sql)
+
+                # Avança ao primeiro resultset com colunas — stored procedures e
+                # scripts com statements informativos retornam resultsets vazios
+                # antes do SELECT principal. SET NOCOUNT ON resolve contagem de
+                # linhas afetadas, mas não esses casos.
+                while cursor.description is None:
+                    if not cursor.nextset():
+                        break
+
+                if cursor.description is None:
+                    logger.warning(f'{nome}: nenhum resultset com dados — nenhum CSV gerado')
+                    estado['scripts'][nome] = {
+                        'status': 'concluido',
+                        'lote_atual': 0,
+                        'registros_exportados': 0,
+                        'timestamp': timestamp,
+                        'pasta_destino': pasta_destino,
+                    }
+                    _salvar_estado(estado)
+                    if callback:
+                        callback(nome, 'concluido', 0, 0)
+                    continue
+
                 colunas = [d[0] for d in cursor.description]
 
                 lote_atual = 0
