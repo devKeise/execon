@@ -16,6 +16,7 @@ _DEFAULTS = {
     "log_folder":          "logs",
     "log_retention_days":  30,
     "tamanho_lote":        10000,
+    "debug_mode":          False,
 }
 
 

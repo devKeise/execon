@@ -2,7 +2,7 @@
 
 ## Histórico de Versões
 
-### v0.9 — Segurança e Logs *(planejada)*
+### v0.9 — Segurança e Logs *(atual)*
 
 > Plano completo em `PLANEJAMENTO_V09.md`
 

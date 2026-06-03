@@ -1,15 +1,15 @@
 import csv
+import getpass
 import json
-import logging
 import os
+import time
 from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
 from connectors import obter_conector
 import settings as _settings
-
-logger = logging.getLogger('execon')
+from logger import log_exec as logger, registrar_auditoria, nova_execucao, sha256_arquivo, correlation_id
 
 _ESTADO_ARQUIVO = Path.home() / '.execon' / 'estado_extracao.json'
 TAMANHO_LOTE_PADRAO = 10000
@@ -81,8 +81,9 @@ def exportar_tabelas(perfil_origem, schema, tabelas, pasta_destino=None,
         }
     timestamp = ext['timestamp']
 
+    run_id = nova_execucao()
     logger.info('=' * 60)
-    logger.info('ExeCon — Iniciando exportação')
+    logger.info(f'ExeCon v0.9 — Iniciando exportação [corr={run_id}]')
     logger.info(f'Origem: {perfil_origem["nome"]} — schema: {schema}')
     logger.info(f'Tabelas: {len(tabelas)} | Lote: {tamanho_lote:,} registros')
 
@@ -154,6 +155,7 @@ def exportar_tabelas(perfil_origem, schema, tabelas, pasta_destino=None,
                         writer.writerow(colunas)
                         writer.writerows(registros)
 
+                    sha = sha256_arquivo(caminho)
                     total_exportado += len(registros)
 
                     if tem_pk:
@@ -178,6 +180,19 @@ def exportar_tabelas(perfil_origem, schema, tabelas, pasta_destino=None,
                     logger.info(
                         f'{tabela} — lote {lote_atual:03d}: '
                         f'{len(registros):,} registros ({total_exportado:,} acumulados)'
+                    )
+                    logger.debug(f'{tabela} — lote {lote_atual:03d}: sha256={sha} arquivo={nome_arquivo}')
+                    registrar_auditoria(
+                        'EXTRACT',
+                        usuario=getpass.getuser(),
+                        origem=perfil_origem['nome'],
+                        schema=schema,
+                        tabela=tabela,
+                        lote=lote_atual,
+                        linhas=len(registros),
+                        arquivo=nome_arquivo,
+                        sha256=sha,
+                        corr=correlation_id(),
                     )
                     if callback:
                         callback(tabela, 'em_progresso', lote_atual, total_exportado)

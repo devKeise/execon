@@ -11,7 +11,7 @@ import settings
 import credentials
 from connectors import obter_conector
 
-APP_VERSION = "v0.8"
+APP_VERSION = "v0.9"
 TIPOS_BANCO = ["postgresql", "sqlserver"]
 LABELS_TIPO = {"postgresql": "PostgreSQL", "sqlserver": "SQL Server"}
 
@@ -545,6 +545,14 @@ class ExeConApp(ctk.CTk):
             entry.grid(row=i + 1, column=1, sticky="w", pady=6, padx=(0, 12))
             self._entries_cfg[key] = entry
 
+        self._chk_debug_mode = ctk.CTkCheckBox(
+            card_proc, text="Modo debug  (log detalhado em logs/debug/)")
+        if cfg.get('debug_mode'):
+            self._chk_debug_mode.select()
+        self._chk_debug_mode.grid(
+            row=len(numericos) + 1, column=0, columnspan=2,
+            padx=12, pady=(2, 10), sticky="w")
+
         # Rodapé discreto de segurança
         ctk.CTkLabel(
             tab,
@@ -582,8 +590,12 @@ class ExeConApp(ctk.CTk):
         nova_cfg = {k: e.get().strip() for k, e in self._entries_cfg.items()}
         nova_cfg['tamanho_lote']      = int(nova_cfg['tamanho_lote'])
         nova_cfg['log_retention_days'] = int(nova_cfg['log_retention_days'])
+        nova_cfg['debug_mode']        = bool(self._chk_debug_mode.get())
 
         settings.salvar(nova_cfg)
+
+        from logger import setup_logger as _setup_logger
+        _setup_logger(debug_mode=nova_cfg['debug_mode'])
 
         # Atualiza pasta CSV na aba Carga se foi preenchida
         if nova_cfg['csv_folder']:

@@ -12,7 +12,7 @@ Responsável: **Keise Santos** (Intellig Tecnologia) — consultora do TJMS.
 
 ---
 
-## Versão atual: v0.8
+## Versão atual: v0.9
 
 | Versão | O que entrou |
 |---|---|
@@ -24,6 +24,7 @@ Responsável: **Keise Santos** (Intellig Tecnologia) — consultora do TJMS.
 | v0.6 | Extração via scripts SQL complexos (`script_runner.py`) |
 | v0.7 | `cursor.nextset()` para múltiplos resultsets; CustomTkinter fixado ≥5.3.0; testes |
 | v0.8 | Campo "Tipo" no destino (Importação); `_testar_destino` via `obter_conector()`; "Tipo" primeiro nos dois formulários |
+| v0.9 | Criptografia PBKDF2 do `profiles.json`; logs em três camadas (execucao/auditoria/debug); correlation ID; modo debug parametrizável |
 
 ---
 

@@ -587,7 +587,12 @@ class TestLogger(unittest.TestCase):
                 import importlib, logger as logger_mod
                 importlib.reload(logger_mod)
                 logger_mod.setup_logger()
-                logs = [f for f in os.listdir(tmp) if f.endswith('.log')]
+                # v0.9: logs em subpastas execucao/, auditoria/, debug/
+                logs = []
+                for subdir in ('execucao', 'auditoria', 'debug'):
+                    pasta = os.path.join(tmp, subdir)
+                    if os.path.exists(pasta):
+                        logs += [f for f in os.listdir(pasta) if f.endswith('.log')]
                 self.assertGreater(len(logs), 0)
             finally:
                 self._restore_settings(*orig)
@@ -595,7 +600,10 @@ class TestLogger(unittest.TestCase):
     def test_limpa_logs_antigos(self):
         with tempfile.TemporaryDirectory() as tmp:
             from datetime import datetime, timedelta
-            antigo = os.path.join(tmp, 'execon_2000-01-01.log')
+            # v0.9: logs de execução ficam em execucao/
+            pasta_exec = os.path.join(tmp, 'execucao')
+            os.makedirs(pasta_exec, exist_ok=True)
+            antigo = os.path.join(pasta_exec, 'execucao.log.2000-01-01')
             open(antigo, 'w').close()
             data_antiga = (datetime.now() - timedelta(days=31)).timestamp()
             os.utime(antigo, (data_antiga, data_antiga))

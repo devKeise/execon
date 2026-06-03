@@ -1,5 +1,5 @@
 import csv
-import logging
+import getpass
 import os
 import re
 from contextlib import contextmanager
@@ -8,8 +8,7 @@ import psycopg2
 from psycopg2 import sql
 from psycopg2.extras import execute_values
 import settings as _settings
-
-logger = logging.getLogger('execon')
+from logger import log_exec as logger, registrar_auditoria, nova_execucao, correlation_id
 
 _PADRAO_LOTE   = re.compile(r'^(.+)_lote(\d+)_(\d{12})\.csv$')
 _PADRAO_AVULSO = re.compile(r'^(.+)_(\d{12})\.csv$')
@@ -167,8 +166,9 @@ def executar_carga(csv_folder=None, db_config=None, callback_progresso=None):
 
     schema = db_config.get('schema', 'dados')
 
+    run_id = nova_execucao()
     logger.info('=' * 60)
-    logger.info('ExeCon — Iniciando carga de dados')
+    logger.info(f'ExeCon v0.9 — Iniciando carga de dados [corr={run_id}]')
 
     try:
         arquivos = listar_csvs(_csv_folder)
@@ -213,6 +213,15 @@ def executar_carga(csv_folder=None, db_config=None, callback_progresso=None):
                     conn.commit()  # commit único por tabela
                     concluidas += 1
                     logger.info(f'Salvo: {schema}.{tabela} — {total_inserido:,} registro(s) total')
+                    registrar_auditoria(
+                        'LOAD',
+                        usuario=getpass.getuser(),
+                        destino=db_config.get('nome', db_config.get('host', '?')),
+                        schema=schema,
+                        tabela=tabela,
+                        linhas=total_inserido,
+                        corr=correlation_id(),
+                    )
                     if callback_progresso:
                         callback_progresso(concluidas, total_tabelas)
                 except Exception as e:
@@ -239,6 +248,15 @@ def executar_carga(csv_folder=None, db_config=None, callback_progresso=None):
                     conn.commit()  # commit único por tabela
                     concluidas += 1
                     logger.info(f'Salvo: {schema}.{tabela} — {len(registros):,} registro(s)')
+                    registrar_auditoria(
+                        'LOAD',
+                        usuario=getpass.getuser(),
+                        destino=db_config.get('nome', db_config.get('host', '?')),
+                        schema=schema,
+                        tabela=tabela,
+                        linhas=len(registros),
+                        corr=correlation_id(),
+                    )
                     if callback_progresso:
                         callback_progresso(concluidas, total_tabelas)
                 except Exception as e:

@@ -1,14 +1,26 @@
 """
 Perfis de conexão de banco.
 
-Dados não-sensíveis: config_dir / profiles.json
+Dados não-sensíveis: config_dir / profiles.json  (criptografado com PBKDF2-Fernet)
 Senhas: credentials.py (keyring ou fallback criptografado)
 
-Migração automática: se profiles.json legado existir em ~/.execon/,
-os dados são copiados para o novo local na primeira execução.
+Criptografia:
+  A chave é derivada de hostname + username via PBKDF2-SHA256 — sem arquivo de chave
+  em disco. Copiar o arquivo para outra máquina ou outro usuário torna-o ilegível.
+
+  Formato do arquivo:
+    pbkdf2:<base64(iv+ciphertext)>   ← versão nova (criptografada)
+    {                                ← versão legada (JSON puro — migrada na leitura)
+
+Migração automática:
+  Arquivo legado (~/.execon/profiles.json) é importado e re-salvo criptografado.
+  Arquivo em texto puro na localização atual é re-salvo criptografado.
 """
 
+import base64
+import getpass
 import json
+import socket
 from pathlib import Path
 
 import credentials
@@ -16,6 +28,38 @@ import settings as _settings
 
 _ARQUIVO = _settings.config_dir() / 'profiles.json'
 _LEGADO  = Path.home() / '.execon' / 'profiles.json'
+_PREFIX  = 'pbkdf2:'
+
+
+# ── Criptografia PBKDF2-Fernet ────────────────────────────────────────────────
+
+def _fernet_key() -> bytes:
+    try:
+        from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+        from cryptography.hazmat.primitives import hashes
+    except ImportError:
+        return None
+    salt = (socket.gethostname() + getpass.getuser() + 'execon-profiles-v1').encode()
+    kdf  = PBKDF2HMAC(algorithm=hashes.SHA256(), length=32, salt=salt, iterations=100_000)
+    return base64.urlsafe_b64encode(kdf.derive(b'execon-static-v1'))
+
+
+def _encrypt(texto: str) -> str:
+    key = _fernet_key()
+    if key is None:
+        return texto  # cryptography não disponível: salva sem criptografia
+    from cryptography.fernet import Fernet
+    return _PREFIX + Fernet(key).encrypt(texto.encode('utf-8')).decode('ascii')
+
+
+def _decrypt(conteudo: str) -> str:
+    if not conteudo.startswith(_PREFIX):
+        return conteudo  # texto puro (legado) — retorna direto para migração
+    key = _fernet_key()
+    if key is None:
+        raise ValueError('cryptography não disponível para descriptografar profiles.json')
+    from cryptography.fernet import Fernet
+    return Fernet(key).decrypt(conteudo[len(_PREFIX):].encode('ascii')).decode('utf-8')
 
 
 # ── Migração do local legado ──────────────────────────────────────────────────
@@ -26,17 +70,14 @@ def _migrar_se_necessario():
     try:
         _ARQUIVO.parent.mkdir(parents=True, exist_ok=True)
         dados = json.loads(_LEGADO.read_text(encoding='utf-8'))
-        # Extrai senhas e salva no credentials manager
         for chave in ('origens', 'destinos'):
             for p in dados.get(chave, []):
                 senha = p.pop('senha', '') or ''
                 if senha:
                     credentials.salvar_senha(p['nome'], senha)
-        _ARQUIVO.write_text(
-            json.dumps(dados, indent=2, ensure_ascii=False), encoding='utf-8'
-        )
+        _gravar(dados)
     except Exception:
-        pass  # Migração falha silenciosamente — não bloqueia o app
+        pass
 
 
 # ── I/O ───────────────────────────────────────────────────────────────────────
@@ -46,16 +87,24 @@ def _ler() -> dict:
     if not _ARQUIVO.exists():
         return {}
     try:
-        with open(_ARQUIVO, 'r', encoding='utf-8') as f:
-            return json.load(f)
-    except (json.JSONDecodeError, OSError):
+        conteudo = _ARQUIVO.read_text(encoding='utf-8')
+        texto = _decrypt(conteudo)
+        dados = json.loads(texto)
+        # Migração: se estava em texto puro, re-salva criptografado
+        if not conteudo.startswith(_PREFIX):
+            _gravar(dados)
+        return dados
+    except Exception:
         return {}
 
 
 def _gravar(data: dict):
     _ARQUIVO.parent.mkdir(parents=True, exist_ok=True)
-    with open(_ARQUIVO, 'w', encoding='utf-8') as f:
-        json.dump(data, f, indent=2, ensure_ascii=False)
+    texto = json.dumps(data, indent=2, ensure_ascii=False)
+    conteudo = _encrypt(texto)
+    tmp = str(_ARQUIVO) + '.tmp'
+    Path(tmp).write_text(conteudo, encoding='utf-8')
+    Path(tmp).replace(_ARQUIVO)
 
 
 def _sem_senha(perfil: dict) -> dict:
