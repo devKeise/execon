@@ -79,8 +79,8 @@ class ExeConApp(ctk.CTk):
         self.tabview = ctk.CTkTabview(self, corner_radius=10)
         self.tabview.grid(row=1, column=0, padx=16, pady=(0, 16), sticky="nsew")
         self.tabview.add("  ▶  Carga  ")
-        self.tabview.add("  ⬆  Extração  ")
-        self.tabview.add("  ⬇  Importação  ")
+        self.tabview.add("  ⬇  Extração  ")
+        self.tabview.add("  ⬆  Importação  ")
         self.tabview.add("  ⚙  Configurações  ")
 
         self._build_aba_carga()
@@ -198,7 +198,7 @@ class ExeConApp(ctk.CTk):
     # ── Aba Extração ──────────────────────────────────────────────────────────
 
     def _build_aba_extracao(self):
-        tab = self.tabview.tab("  ⬆  Extração  ")
+        tab = self.tabview.tab("  ⬇  Extração  ")
         tab.grid_columnconfigure(1, weight=1)
         tab.grid_rowconfigure(0, weight=1)
 
@@ -331,7 +331,7 @@ class ExeConApp(ctk.CTk):
         frame_acoes.grid(row=0, column=0)
 
         self.btn_exportar = ctk.CTkButton(
-            frame_acoes, text="⬆  Exportar para CSV", height=38,
+            frame_acoes, text="⬇  Exportar para CSV", height=38,
             font=ctk.CTkFont(size=13, weight="bold"),
             state="disabled", command=self._exportar_csv)
         self.btn_exportar.grid(row=0, column=0, padx=6)
@@ -405,7 +405,7 @@ class ExeConApp(ctk.CTk):
         frame_btn_scr.grid(row=3, column=0, pady=(0, 8))
 
         self.btn_executar_scripts = ctk.CTkButton(
-            frame_btn_scr, text="⬆  Executar Scripts", height=38,
+            frame_btn_scr, text="⬇  Executar Scripts", height=38,
             font=ctk.CTkFont(size=13, weight="bold"),
             state="disabled", command=self._executar_scripts)
         self.btn_executar_scripts.pack(side="left", padx=6)
@@ -420,7 +420,7 @@ class ExeConApp(ctk.CTk):
     # ── Aba Importação ────────────────────────────────────────────────────────
 
     def _build_aba_importacao(self):
-        tab = self.tabview.tab("  ⬇  Importação  ")
+        tab = self.tabview.tab("  ⬆  Importação  ")
         tab.grid_columnconfigure(1, weight=1)
         tab.grid_rowconfigure(0, weight=1)
 
@@ -1208,12 +1208,12 @@ class ExeConApp(ctk.CTk):
                 self.progressbar_carga.set(1)
                 return
             if msg == "__DONE_EXP__":
-                self.btn_exportar.configure(state="normal", text="⬆  Exportar para CSV")
+                self.btn_exportar.configure(state="normal", text="⬇  Exportar para CSV")
                 self.lbl_exp_status.configure(text="✔  Exportação concluída.", text_color="green")
                 self._verificar_estado_pendente()
                 return
             if msg == "__DONE_SCRIPTS__":
-                self.btn_executar_scripts.configure(state="normal", text="⬆  Executar Scripts")
+                self.btn_executar_scripts.configure(state="normal", text="⬇  Executar Scripts")
                 self.lbl_scripts_status.configure(text="✔  Execução concluída.", text_color="green")
                 return
             self._append_log(msg, level)
